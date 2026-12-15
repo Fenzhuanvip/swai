@@ -529,6 +529,14 @@ async function runTests() {
     const renderedText = capTool.output.render({}, capText);
     assert.equal(renderedText.length, 1);
     assert.equal(renderedText[0].type, 'text');
+    assert.deepEqual(capTool.output.presentationMeta({}, capText), { path: outPathText });
+
+    // Verify capture_screen failure path returns lossless JSON presentationMeta (null, not undefined)
+    const abortedCap = await capTool.execute({}, { signal: AbortSignal.abort() });
+    assert.ok(abortedCap.text.includes('aborted'));
+    const failedMeta = capTool.output.presentationMeta({}, abortedCap);
+    assert.equal(failedMeta, null, 'capture_screen presentationMeta must return null (lossless JSON) when path is absent');
+    assert.equal(JSON.stringify(failedMeta), 'null');
 
     // Verify AbortSignal propagates to POST /v1/tool/cancel
     const bridgeMod = await import(pathToFileURL(path.join(staging, 'bridge/bridge-client.mjs')).href);

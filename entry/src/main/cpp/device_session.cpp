@@ -249,9 +249,12 @@ void DeviceSession::ConnectAsync(const std::string &host, int port, const std::s
         isSingleExplicit = true;
     } else {
         std::vector<int> excludes = { 9222, 38081, 39001 };
-        const int dshPort = DshState::GetInstance().GetSnapshot().port;
-        if (dshPort > 0) {
-            excludes.push_back(dshPort);
+        const auto dshSnap = DshState::GetInstance().GetSnapshot();
+        if (dshSnap.port > 0) {
+            excludes.push_back(dshSnap.port);
+        }
+        if (dshSnap.bridge_port > 0) {
+            excludes.push_back(dshSnap.bridge_port);
         }
         candidatePorts = ListPrioritizedListeningPorts(excludes);
         isSingleExplicit = false;

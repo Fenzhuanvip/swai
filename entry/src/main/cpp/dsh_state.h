@@ -91,6 +91,8 @@ struct DshHostSnapshot {
     std::string error_code;
     std::string error_message;
     size_t pending_tools = 0;
+    int bridge_port = 0;
+    std::string bridge_error;
 };
 
 class DshState {
@@ -109,6 +111,8 @@ public:
         exit_code_ = 0;
         error_code_.clear();
         error_message_.clear();
+        bridge_port_ = 0;
+        bridge_error_.clear();
         pending_requests_.clear();
         completed_responses_.clear();
         cond_.notify_all();
@@ -120,6 +124,15 @@ public:
         exit_code_ = 0;
         error_code_.clear();
         error_message_.clear();
+        bridge_port_ = 0;
+        bridge_error_.clear();
+    }
+
+    void SetToolBridgeStatus(int bridge_port, const std::string& bridge_error = "") {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bridge_port_ = bridge_port;
+        bridge_error_ = bridge_error;
+        cond_.notify_all();
     }
 
     void SetReady(int port, const std::string& base_url, const std::string& token) {
@@ -157,6 +170,8 @@ public:
         snap.error_code = error_code_;
         snap.error_message = error_message_;
         snap.pending_tools = pending_requests_.size();
+        snap.bridge_port = bridge_port_;
+        snap.bridge_error = bridge_error_;
         return snap;
     }
 
@@ -253,6 +268,8 @@ private:
     int exit_code_ = 0;
     std::string error_code_;
     std::string error_message_;
+    int bridge_port_ = 0;
+    std::string bridge_error_;
 
     std::deque<DshToolRequest> pending_requests_;
     std::map<std::string, DshToolResponse> completed_responses_;

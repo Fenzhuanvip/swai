@@ -16,6 +16,7 @@ import bundleManager from '@ohos.bundle.bundleManager';
 import dataPreferences from '@ohos.data.preferences';
 import { common } from '@kit.AbilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
+import { dshHostGetSnapshotNative } from '../common/NativeBridge';
 
 const DOMAIN: number = 0x3F00;
 const TAG: string = 'AppUpdateManager';
@@ -719,14 +720,38 @@ export class AppUpdateManager {
    * Builds structured diagnostic info for GitHub issue reporting.
    */
   buildDiagnosticInfo(debugSummaryText: string, debugPort: number, dshReady: boolean): string {
+    let dshDiag = `- DSH 引擎: ${dshReady ? '已就绪' : '未就绪'}`;
+    let bridgeDiag = '';
+    try {
+      const snap = dshHostGetSnapshotNative();
+      if (snap) {
+        if (snap.port > 0) {
+          dshDiag = `- DSH 引擎: ${dshReady ? '已就绪' : snap.phase} (port ${snap.port})`;
+        }
+        const bPort = snap.bridgePort ?? 0;
+        const bErr = snap.bridgeError ?? '';
+        if (bPort > 0) {
+          bridgeDiag = `- 工具桥: 127.0.0.1:${bPort}`;
+        } else if (bErr.length > 0) {
+          bridgeDiag = `- 工具桥: 启动失败 (${bErr})`;
+        } else if (dshReady) {
+          bridgeDiag = '- 工具桥: 未监听';
+        }
+      }
+    } catch (_e) {
+      // ignore snapshot failure in diagnostics
+    }
     const lines: string[] = [
       '### Swai 诊断信息',
       `- 应用版本: v${this.currentVersion} (Build ${this.currentVersionCode})`,
       `- 系统版本: ${deviceInfo.osFullName || deviceInfo.distributionOSVersion || 'HarmonyOS NEXT'}`,
       `- 设备型号: ${deviceInfo.marketName || deviceInfo.productModel || 'Unknown'} (${deviceInfo.deviceType || 'phone'})`,
       `- 无线调试: ${debugSummaryText}${debugPort > 0 ? ` (port ${debugPort})` : ''}`,
-      `- DSH 引擎: ${dshReady ? '已就绪' : '未就绪'}`
+      dshDiag
     ];
+    if (bridgeDiag.length > 0) {
+      lines.push(bridgeDiag);
+    }
     if (this.latestRelease) {
       lines.push(`- 远端最新版本: ${this.latestRelease.tagName}`);
     }

@@ -1038,6 +1038,8 @@ napi_value DshHostGetSnapshot(napi_env env, napi_callback_info /*info*/)
     napi_set_named_property(env, obj, "errorCode", MakeString(env, snap.error_code));
     napi_set_named_property(env, obj, "errorMessage", MakeString(env, snap.error_message));
     napi_set_named_property(env, obj, "pendingTools", MakeInt32(env, static_cast<int32_t>(snap.pending_tools)));
+    napi_set_named_property(env, obj, "bridgePort", MakeInt32(env, snap.bridge_port));
+    napi_set_named_property(env, obj, "bridgeError", MakeString(env, snap.bridge_error));
     return obj;
 }
 

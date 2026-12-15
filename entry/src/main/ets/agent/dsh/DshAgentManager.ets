@@ -30,6 +30,8 @@ export interface DshUiState {
   activeTool?: string;
   activeAction?: string;
   lastError?: string;
+  bridgePort?: number;
+  bridgeError?: string;
 }
 
 export type DshUiStateListener = (state: DshUiState) => void;
@@ -75,6 +77,8 @@ export class DshAgentManager {
           this.currentState.port = snap.port;
           this.currentState.baseUrl = snap.baseUrl;
           this.currentState.authToken = snap.token;
+          this.currentState.bridgePort = snap.bridgePort ?? 0;
+          this.currentState.bridgeError = snap.bridgeError || undefined;
         }
       } catch (_e) {
         // ignore
@@ -163,6 +167,12 @@ export class DshAgentManager {
     if (partial.lastError !== undefined) {
       this.currentState.lastError = partial.lastError;
     }
+    if (partial.bridgePort !== undefined) {
+      this.currentState.bridgePort = partial.bridgePort;
+    }
+    if (partial.bridgeError !== undefined) {
+      this.currentState.bridgeError = partial.bridgeError;
+    }
 
     const isRunning = !!this.currentState.activeTool;
     AppStorage.setOrCreate('agentIsRunning', isRunning);
@@ -175,7 +185,9 @@ export class DshAgentManager {
       statusText = 'DSH 引擎启动中...';
       AppStorage.setOrCreate('agentCurrentTool', '');
     } else if (this.currentState.phase === 'running') {
-      statusText = 'DSH 引擎就绪';
+      statusText = (this.currentState.bridgeError && this.currentState.bridgeError.length > 0)
+        ? `DSH 工具桥异常: ${this.currentState.bridgeError}`
+        : 'DSH 引擎就绪';
       AppStorage.setOrCreate('agentCurrentTool', '');
     } else if (this.currentState.phase === 'error') {
       statusText = `错误: ${this.currentState.lastError || ''}`;
@@ -230,7 +242,9 @@ export class DshAgentManager {
       port: 0,
       baseUrl: '',
       authToken: undefined,
-      lastError: undefined
+      lastError: undefined,
+      bridgePort: 0,
+      bridgeError: ''
     });
 
     try {
@@ -248,6 +262,8 @@ export class DshAgentManager {
     let finalUrl = '';
     let finalPort = 0;
     let finalToken = '';
+    let finalBridgePort = 0;
+    let finalBridgeError = '';
     let lastErrorMsg = '';
 
     while (Date.now() - startTime < 60000) {
@@ -257,6 +273,8 @@ export class DshAgentManager {
         finalPort = snap.port;
         finalUrl = snap.baseUrl;
         finalToken = snap.token;
+        finalBridgePort = snap.bridgePort ?? 0;
+        finalBridgeError = snap.bridgeError ?? '';
         break;
       }
       if (snap.phase === 'error' || snap.phase === 'exited') {
@@ -276,9 +294,17 @@ export class DshAgentManager {
         isConnected: true,
         port: finalPort,
         baseUrl: finalUrl,
-        authToken: finalToken
+        authToken: finalToken,
+        bridgePort: finalBridgePort,
+        bridgeError: finalBridgeError
       });
-      hilog.info(DOMAIN, TAG, '[Startup] In-process DeepSeek Harness engine ready in %{public}d ms on %{public}s', elapsedMs, finalUrl);
+      if (finalBridgePort <= 0 || finalBridgeError.length > 0) {
+        hilog.error(DOMAIN, TAG, '[Startup] Tool bridge server is unavailable (bridgePort=%{public}d, error=%{public}s); privileged tools will fail!',
+          finalBridgePort, finalBridgeError || 'unknown');
+      } else {
+        hilog.info(DOMAIN, TAG, '[Startup] In-process DeepSeek Harness engine ready in %{public}d ms on %{public}s (bridge 127.0.0.1:%{public}d)',
+          elapsedMs, finalUrl, finalBridgePort);
+      }
       return true;
     } else {
       const errDetail = lastErrorMsg.length > 0 ? lastErrorMsg : 'DSH engine start timed out (60s)';
@@ -304,7 +330,9 @@ export class DshAgentManager {
       port: 0,
       baseUrl: '',
       activeTool: undefined,
-      activeAction: undefined
+      activeAction: undefined,
+      bridgePort: 0,
+      bridgeError: ''
     });
   }
 }

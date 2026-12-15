@@ -5,9 +5,13 @@
  */
 #include "../dsh_host.h"
 #include "../dsh_state.h"
+#include <arpa/inet.h>
 #include <cassert>
 #include <iostream>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
 
 int main() {
     auto& state = swshell::DshState::GetInstance();
@@ -162,6 +166,57 @@ int main() {
         std::string token;
         assert(!swshell::ParseHostReadyBodyJson(R"({"port":0,"baseUrl":"http://127.0.0.1:0","token":"t"})", port, base_url, token));
         assert(!swshell::ParseHostReadyBodyJson(R"({"port":38927,"baseUrl":"http://127.0.0.1:38927"})", port, base_url, token));
+    }
+
+    // 14. Test tool bridge status tracking in DshState and C ABI snapshot
+    {
+        state.SetToolBridgeStatus(45123, "");
+        auto s1 = state.GetSnapshot();
+        assert(s1.bridge_port == 45123);
+        assert(s1.bridge_error.empty());
+
+        DshBridgeOutputV1 b_out{};
+        rc = dsh_host_piha_v1(&snap_in, &b_out);
+        assert(rc == 1);
+        std::string b_json(b_out.data, b_out.data_size);
+        assert(b_json.find("\"bridgePort\":45123") != std::string::npos);
+
+        state.SetToolBridgeStatus(0, "bind(38081) errno=98");
+        auto s2 = state.GetSnapshot();
+        assert(s2.bridge_port == 0);
+        assert(s2.bridge_error == "bind(38081) errno=98");
+    }
+
+    // 15. Test BindLoopbackTcpSocket automatic ephemeral port fallback on port collision
+    {
+        int occupied_port = 0;
+        std::string err1;
+        int occupied_fd = swshell::BindLoopbackTcpSocket(0, occupied_port, err1);
+        assert(occupied_fd >= 0);
+        assert(occupied_port > 0);
+        assert(err1.empty());
+
+        // Request the already-occupied port; should automatically fall back to a different ephemeral port
+        int fallback_port = 0;
+        std::string err2;
+        int fallback_fd = swshell::BindLoopbackTcpSocket(occupied_port, fallback_port, err2);
+        assert(fallback_fd >= 0);
+        assert(fallback_port > 0);
+        assert(fallback_port != occupied_port);
+        assert(err2.empty());
+
+        // Verify the fallback socket is actually listening and accepts loopback connections
+        int client_fd = socket(AF_INET, SOCK_STREAM, 0);
+        assert(client_fd >= 0);
+        sockaddr_in target{};
+        target.sin_family = AF_INET;
+        target.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        target.sin_port = htons(static_cast<uint16_t>(fallback_port));
+        assert(connect(client_fd, reinterpret_cast<struct sockaddr*>(&target), sizeof(target)) == 0);
+
+        close(client_fd);
+        close(fallback_fd);
+        close(occupied_fd);
     }
 
     std::cout << "All DshBridge and C ABI tests PASSED successfully!" << std::endl;

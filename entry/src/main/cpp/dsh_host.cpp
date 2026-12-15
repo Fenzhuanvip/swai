@@ -107,6 +107,28 @@ static void InitDshSecurityAndSignalHandlers() {
 #include <cstring>
 #include <sstream>
 
+static std::string ToolJsonEscape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 16);
+    for (char c : s) {
+        if (c == '"') out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\b') out += "\\b";
+        else if (c == '\f') out += "\\f";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else if (static_cast<unsigned char>(c) < 0x20) {
+            char b[8];
+            snprintf(b, sizeof(b), "\\u%04x", c);
+            out += b;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
 extern "C" {
 
 __attribute__((visibility("default")))
@@ -179,7 +201,9 @@ int dsh_host_piha_v1(const struct DshBridgeInputV1* in, struct DshBridgeOutputV1
         out->status = (snap.phase == "running") ? 1 : 0;
         out->exit_code = snap.exit_code;
         std::string json = "{\"phase\":\"" + snap.phase + "\",\"port\":" + std::to_string(snap.port) +
-                           ",\"baseUrl\":\"" + snap.base_url + "\",\"token\":\"" + snap.token + "\"}";
+                           ",\"baseUrl\":\"" + snap.base_url + "\",\"token\":\"" + snap.token +
+                           "\",\"bridgePort\":" + std::to_string(snap.bridge_port) +
+                           ",\"bridgeError\":\"" + ToolJsonEscape(snap.bridge_error) + "\"}";
         size_t copy_len = std::min(json.size(), sizeof(out->data) - 1);
         memcpy(out->data, json.data(), copy_len);
         out->data[copy_len] = '\0';
@@ -216,9 +240,9 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
         StatusWatcherThread();
     });
 
-    StartToolBridgeServer();
+    int bridge_port = StartToolBridgeServer();
 
-    runner_thread_ = std::thread([this, options]() {
+    runner_thread_ = std::thread([this, options, bridge_port]() {
         OH_LOG_Print(LOG_APP, LOG_INFO, 0xD051, "DSHHost", "DSH host runner thread starting...");
 
         // 1. Locate and dlopen libnode.so (RTLD_LAZY avoids upfront binding of unused symbols in 126MB libnode.so)
@@ -440,6 +464,11 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
         }
         std::string node_modules = options.runtime_root + "/node_modules";
         setenv("NODE_PATH", node_modules.c_str(), 1);
+        if (bridge_port > 0) {
+            std::string bridge_port_str = std::to_string(bridge_port);
+            setenv("SWAI_TOOL_BRIDGE_PORT", bridge_port_str.c_str(), 1);
+            setenv("PIHA_TOOL_BRIDGE_PORT", bridge_port_str.c_str(), 1);
+        }
 
         // 3. Create preload.js to prevent process.exit from killing host app, cache startup fs lookups, and push ready event
         std::string preload_js = options.workspace_root + "/preload.js";
@@ -452,6 +481,7 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                 "const { EventEmitter } = require('events');\n"
                 "const Module = require('module');\n"
                 "const http = require('http');\n"
+                "const bridgePort = Number(process.env.SWAI_TOOL_BRIDGE_PORT || process.env.PIHA_TOOL_BRIDGE_PORT) || 38081;\n"
                 "const home = process.env.HOME || '.';\n"
                 "const logFile = path.join(home, 'stderr.log');\n"
                 "const outLogFile = path.join(home, 'stdout.log');\n"
@@ -729,7 +759,7 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                 "        try {\n"
                 "          const rReq = http.request({\n"
                 "            hostname: '127.0.0.1',\n"
-                "            port: 38081,\n"
+                "            port: bridgePort,\n"
                 "            path: '/v1/host/ready',\n"
                 "            method: 'POST',\n"
                 "            headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },\n"
@@ -960,7 +990,7 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                 "        const cBody = JSON.stringify({ requestId: reqId });\n"
                 "        const cReq = http.request({\n"
                 "          hostname: '127.0.0.1',\n"
-                "          port: 38081,\n"
+                "          port: bridgePort,\n"
                 "          path: '/v1/tool/cancel',\n"
                 "          method: 'POST',\n"
                 "          headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(cBody) },\n"
@@ -990,7 +1020,7 @@ bool DshHost::Start(const DshHostOptions& options, std::string& errOut) {
                 "      });\n"
                 "      req = http.request({\n"
                 "        hostname: '127.0.0.1',\n"
-                "        port: 38081,\n"
+                "        port: bridgePort,\n"
                 "        path: '/v1/tool/execute',\n"
                 "        method: 'POST',\n"
                 "        headers: {\n"
@@ -1475,6 +1505,10 @@ DshHostSnapshot DshHost::GetSnapshot() {
     return DshState::GetInstance().GetSnapshot();
 }
 
+int DshHost::GetToolBridgePort() const {
+    return tool_server_port_.load();
+}
+
 void DshHost::StatusWatcherThread() {
     std::string ready_file = current_options_.workspace_root + "/ready.json";
 
@@ -1510,58 +1544,111 @@ void DshHost::StatusWatcherThread() {
     }
 }
 
-static std::string ToolJsonEscape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() + 16);
-    for (char c : s) {
-        if (c == '"') out += "\\\"";
-        else if (c == '\\') out += "\\\\";
-        else if (c == '\b') out += "\\b";
-        else if (c == '\f') out += "\\f";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else if (static_cast<unsigned char>(c) < 0x20) {
-            char b[8];
-            snprintf(b, sizeof(b), "\\u%04x", c);
-            out += b;
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
-
-void DshHost::StartToolBridgeServer() {
-    if (tool_server_running_.load()) return;
-    tool_server_fd_ = socket(AF_INET, SOCK_STREAM, 0);
-    if (tool_server_fd_ < 0) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, 0x3201, "DSHHost", "Failed to create tool bridge socket: %{public}d", errno);
-        return;
+static int CreateAndBindLoopback(int port, int& err_out) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        err_out = errno;
+        return -1;
     }
     int opt = 1;
-    setsockopt(tool_server_fd_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+#ifdef FD_CLOEXEC
+    int flags = fcntl(fd, F_GETFD);
+    if (flags >= 0) {
+        fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    }
+#endif
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = htons(38081);
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+    if (bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+        err_out = errno;
+        close(fd);
+        return -1;
+    }
+    err_out = 0;
+    return fd;
+}
 
-    if (bind(tool_server_fd_, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, 0x3201, "DSHHost", "Failed to bind tool bridge socket: %{public}d", errno);
-        close(tool_server_fd_);
-        tool_server_fd_ = -1;
-        return;
+int BindLoopbackTcpSocket(int preferred_port, int& out_port, std::string& out_error) {
+    out_port = 0;
+    out_error.clear();
+
+    int bind_err = 0;
+    int fd = CreateAndBindLoopback(preferred_port > 0 ? preferred_port : 0, bind_err);
+    if (fd < 0 && preferred_port > 0) {
+        int preferred_err = bind_err;
+        OH_LOG_Print(LOG_APP, LOG_WARN, 0x3201, "DSHHost",
+                     "Failed to bind tool bridge on 127.0.0.1:%{public}d (errno=%{public}d: %{public}s), falling back to ephemeral port",
+                     preferred_port, preferred_err, strerror(preferred_err));
+        fd = CreateAndBindLoopback(0, bind_err);
+        if (fd < 0) {
+            out_error = "bind(" + std::to_string(preferred_port) + ") errno=" + std::to_string(preferred_err) +
+                        " (" + strerror(preferred_err) + "); fallback bind(0) errno=" + std::to_string(bind_err) +
+                        " (" + strerror(bind_err) + ")";
+            return -1;
+        }
+    } else if (fd < 0) {
+        out_error = "socket/bind(0) errno=" + std::to_string(bind_err) + " (" + strerror(bind_err) + ")";
+        return -1;
     }
-    if (listen(tool_server_fd_, 16) != 0) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, 0x3201, "DSHHost", "Failed to listen on tool bridge socket: %{public}d", errno);
-        close(tool_server_fd_);
-        tool_server_fd_ = -1;
-        return;
+
+    sockaddr_in bound{};
+    socklen_t bound_len = sizeof(bound);
+    if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&bound), &bound_len) != 0) {
+        int gerr = errno;
+        out_error = "getsockname errno=" + std::to_string(gerr) + " (" + strerror(gerr) + ")";
+        close(fd);
+        return -1;
     }
+    int actual_port = ntohs(bound.sin_port);
+    if (actual_port <= 0) {
+        out_error = "getsockname returned invalid port " + std::to_string(actual_port);
+        close(fd);
+        return -1;
+    }
+
+    if (listen(fd, 16) != 0) {
+        int lerr = errno;
+        out_error = "listen(127.0.0.1:" + std::to_string(actual_port) + ") errno=" + std::to_string(lerr) +
+                    " (" + strerror(lerr) + ")";
+        close(fd);
+        return -1;
+    }
+
+    out_port = actual_port;
+    return fd;
+}
+
+int DshHost::StartToolBridgeServer(int preferred_port) {
+    if (tool_server_running_.load()) {
+        return tool_server_port_.load();
+    }
+
+    int bound_port = 0;
+    std::string bind_error;
+    tool_server_fd_ = BindLoopbackTcpSocket(preferred_port, bound_port, bind_error);
+    if (tool_server_fd_ < 0 || bound_port <= 0) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, 0x3201, "DSHHost",
+                     "Failed to start tool bridge server: %{public}s", bind_error.c_str());
+        tool_server_fd_ = -1;
+        tool_server_port_.store(0);
+        DshState::GetInstance().SetToolBridgeStatus(0, bind_error);
+        return 0;
+    }
+
+    tool_server_port_.store(bound_port);
+    DshState::GetInstance().SetToolBridgeStatus(bound_port, "");
+    std::string port_str = std::to_string(bound_port);
+    setenv("SWAI_TOOL_BRIDGE_PORT", port_str.c_str(), 1);
+    setenv("PIHA_TOOL_BRIDGE_PORT", port_str.c_str(), 1);
 
     tool_server_running_.store(true);
-    tool_server_thread_ = std::thread([this]() {
-        OH_LOG_Print(LOG_APP, LOG_INFO, 0x3201, "DSHHost", "Tool bridge server listening on 127.0.0.1:38081");
+    tool_server_thread_ = std::thread([this, bound_port]() {
+        (void)bound_port;
+        OH_LOG_Print(LOG_APP, LOG_INFO, 0x3201, "DSHHost",
+                     "Tool bridge server listening on 127.0.0.1:%{public}d", bound_port);
         while (tool_server_running_.load()) {
             struct pollfd pfd;
             pfd.fd = tool_server_fd_;
@@ -1581,10 +1668,12 @@ void DshHost::StartToolBridgeServer() {
         }
         OH_LOG_Print(LOG_APP, LOG_INFO, 0x3201, "DSHHost", "Tool bridge server stopped.");
     });
+    return bound_port;
 }
 
 void DshHost::StopToolBridgeServer() {
     tool_server_running_.store(false);
+    tool_server_port_.store(0);
     if (tool_server_fd_ >= 0) {
         shutdown(tool_server_fd_, SHUT_RDWR);
         close(tool_server_fd_);
@@ -1593,6 +1682,7 @@ void DshHost::StopToolBridgeServer() {
     if (tool_server_thread_.joinable()) {
         tool_server_thread_.join();
     }
+    DshState::GetInstance().SetToolBridgeStatus(0, "");
 }
 
 static void SkipJsonWs(const std::string& s, size_t& i) {

@@ -544,7 +544,7 @@ export function apply(ctx) {
         }
         return [{ type: 'text', text: value?.text || '' }];
       },
-      presentationMeta: (_args, value) => (value?.path ? { path: value.path } : undefined)
+      presentationMeta: (_args, value) => (value?.path ? { path: value.path } : null)
     },
     async execute(args, exec) {
       if (exec?.signal?.aborted) {

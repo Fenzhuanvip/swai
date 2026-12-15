@@ -101,6 +101,8 @@ export interface DshHostSnapshot {
   errorCode: string;
   errorMessage: string;
   pendingTools: number;
+  bridgePort?: number;
+  bridgeError?: string;
 }
 
 export interface DshToolClaimResult {

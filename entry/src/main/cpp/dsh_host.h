@@ -38,9 +38,12 @@ struct ParsedToolHttpBody {
 bool ParseToolHttpBodyJson(const std::string& body, ParsedToolHttpBody& out);
 bool ParseHostReadyBodyJson(const std::string& body, int& port, std::string& base_url, std::string& token);
 int ComputePollTimeoutMs(int64_t deadline_ms, int64_t now_epoch_ms);
+int BindLoopbackTcpSocket(int preferred_port, int& out_port, std::string& out_error);
 
 class DshHost {
 public:
+    static constexpr int kDefaultToolBridgePort = 38081;
+
     static DshHost& GetInstance() {
         static DshHost instance;
         return instance;
@@ -50,13 +53,14 @@ public:
     void Stop();
     bool IsRunning() const;
     DshHostSnapshot GetSnapshot();
+    int GetToolBridgePort() const;
 
 private:
     DshHost() = default;
     ~DshHost() { Stop(); }
 
     void StatusWatcherThread();
-    void StartToolBridgeServer();
+    int StartToolBridgeServer(int preferred_port = kDefaultToolBridgePort);
     void StopToolBridgeServer();
     void HandleToolHttpRequest(int client_fd);
 
@@ -66,6 +70,7 @@ private:
     std::thread status_watcher_thread_;
     std::thread tool_server_thread_;
     std::atomic<bool> tool_server_running_{false};
+    std::atomic<int> tool_server_port_{0};
     int tool_server_fd_{-1};
     DshHostOptions current_options_;
 };
