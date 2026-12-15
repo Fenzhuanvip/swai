@@ -355,7 +355,7 @@ export function apply(ctx) {
         '- For WeChat Official Account formatting and draft publishing, use `wechat_render_article` and `wechat_post_draft`.',
         '- Do NOT attempt to launch external browser apps (like com.huawei.hmos.browser) via shell commands or `ui(action="launch_app")` unless explicitly requested by the user.',
         '- For HarmonyOS UI automation (works generically on ANY installed app without app-specific hardcoding): use `ui` for single exploratory steps (`list_apps`, `launch_app`, `find_and_click` with cached `@ref`/`id`/`text`, `input_text`, `wait_for_ui`, `run_sequence`). Whenever a task involves >=2 predictable UI steps, waits, loops, or list extraction, dynamically write and run a short Python script via `offline_code` using the built-in `import swai_ui as ui` microkernel SDK (`ui.launch`, `ui.wait_click`, `ui.type_text`, `ui.wait_until`, `ui.dismiss_if_present`, `ui.assert_state`, `ui.confirm_required`, wrapped in `ui.run_skill`). When Jev System One is enabled, leverage `ui.act(subgoal)` for exploratory multi-step micro-loops with automatic confidence escalation, `ui.judge(questions)` for single-pass parallel checks (tree-first, zero screenshot when tree is full), `ui.wait_click(..., intent="...", semantic_fallback=True)` for automatic disambiguation/self-healing, `ui.dismiss_if_present(use_jev=True)` for smart popup clearing, and `ui.locate_box()` when visual grounding is needed. Only call `ui(action="ocr")` or `capture_screen` when `TreeQuality` is `sparse`/`empty`, locating unlabeled icons, or recovering from a `swai_ui` Fail-Fast diagnostic. After completing a repeatable multi-step UI task, use `ui_skill_save` (`inspect_trace` -> `save`) to save a reusable 5-section skill.',
-        '- For native HarmonyOS system capabilities (such as system Calendar management or saving/exporting files to System File Manager / Gallery), ALWAYS load the matching DSH skill (e.g. `hmos-calendar`, `hmos-files`) first for exact actions, parameters, and safety rules, then call the unified `hmos_service` gateway tool instead of simulating taps in system apps.',
+        '- For native HarmonyOS system capabilities (Calendar, System File Manager / Gallery, Flashlight/Torch, Device Status/Clipboard/Vibration/Screen, Location/Geocoding, Local System Notifications), use the unified `hmos_service` gateway tool instead of simulating taps in those system apps. Load the matching DSH skill (`hmos-calendar`, `hmos-files`, `hmos-notify`, `hmos-device`, `hmos-location`, `hmos-torch`) OR call `hmos_service({ service, action: "help" })` to inspect exact parameter schemas before calling unfamiliar actions.',
         '- For inspecting the current device screen visually (e.g. unlabeled icons, Canvas/WebView/ad screens, or final visual verification), call `capture_screen`. Vision-capable models receive the clean full screenshot inline; text-only models receive the saved file path and can follow up with `ui(action="ocr")` or `ui(action="dump_tree")`.',
         '- You have direct access to `glob` and `grep` (in-process native filesystem search), `read`/`write`/`edit` for workspace files, `bash` for HarmonyOS system commands (runs with `uid=2000` and automatically bridges `/data/storage/` sandbox paths via debug mount), `offline_code` for Python 3.13 / JS V8 execution (supports `code` or workspace `path`, `import hdc`, `import pip`, and `PIL`), and `remote_bash` for multi-host remote server execution via SSH (call `remote_bash({ action: "list" })` to inspect configured SSH servers, `action: "test"` to check connectivity, or pass `server` by id/name/host:port to run commands on a specific host in parallel).'
       ].join('\n')
@@ -1173,26 +1173,109 @@ export function apply(ctx) {
   }));
 
   // 14. Unified HarmonyOS Native Kit Service Gateway (`hmos_service`)
-  // Single compact gateway tool for all progressive-loaded HarmonyOS Kit skills (calendar, files, etc.)
-  const ALLOWED_HMOS_SERVICES = new Set(['calendar', 'files']);
+  // Single compact gateway tool for all HarmonyOS Kit services (calendar, files, torch, device, location, notify)
+  const ALLOWED_HMOS_SERVICES = new Set(['calendar', 'files', 'torch', 'device', 'location', 'notify']);
+  const HMOS_SERVICE_HELP = {
+    notify: {
+      service: 'notify',
+      summary: 'HarmonyOS local system banner notifications (isolated from background keep-alive notifications).',
+      actions: {
+        send: {
+          required: 'title (string) and/or text (string; aliases: content/message/body)',
+          optional: 'additional_text (string), id (integer >= 50000), slot_type ("service"|"social"|"content"|"customer")',
+          example: { service: 'notify', action: 'send', params: { title: '任务完成', text: '文件已整理完毕' } }
+        },
+        list: { required: 'none', example: { service: 'notify', action: 'list', params: {} } },
+        cancel: { required: 'id (integer >= 50000)', example: { service: 'notify', action: 'cancel', params: { id: 50000 } } },
+        cancel_all: { required: 'none (only cancels Swai agent notifications, preserves keep-alive)', example: { service: 'notify', action: 'cancel_all', params: {} } }
+      }
+    },
+    device: {
+      service: 'device',
+      summary: 'Device/battery/network/audio/power status, clipboard write, haptic vibration, and app window display controls.',
+      actions: {
+        status: { required: 'none', example: { service: 'device', action: 'status', params: {} } },
+        battery: { required: 'none', example: { service: 'device', action: 'battery', params: {} } },
+        network: { required: 'none', example: { service: 'device', action: 'network', params: {} } },
+        clipboard_set: { required: 'text (non-empty string)', optional: 'mime_type ("plain"|"html"|"uri")', example: { service: 'device', action: 'clipboard_set', params: { text: '已复制的文本' } } },
+        vibrate: { required: 'none (default 200ms)', optional: 'duration_ms (10-5000), usage ("notification"|"alarm"|"ring"|"touch"|"media"), preset_id (string), count (1-10)', example: { service: 'device', action: 'vibrate', params: { duration_ms: 300, usage: 'notification' } } },
+        stop_vibrate: { required: 'none', example: { service: 'device', action: 'stop_vibrate', params: {} } },
+        keep_screen_on: { required: 'enabled (boolean)', example: { service: 'device', action: 'keep_screen_on', params: { enabled: true } } },
+        window_brightness: { required: 'brightness (number 0.0..1.0, or -1 to follow system)', example: { service: 'device', action: 'window_brightness', params: { brightness: 0.8 } } }
+      }
+    },
+    location: {
+      service: 'location',
+      summary: 'One-shot device location (current/last) and forward/reverse geocoding.',
+      actions: {
+        status: { required: 'none', example: { service: 'location', action: 'status', params: {} } },
+        current: { required: 'none', optional: 'priority ("fast"|"accuracy", default "fast"), timeout_ms (3000-30000, default 10000), include_address (boolean, default true), locale (default "zh_CN")', example: { service: 'location', action: 'current', params: { priority: 'fast', include_address: true } } },
+        last: { required: 'none', optional: 'include_address (boolean, default true), locale (default "zh_CN")', example: { service: 'location', action: 'last', params: { include_address: true } } },
+        reverse_geocode: { required: 'latitude (-90..90), longitude (-180..180)', optional: 'max_items (1-10), locale', example: { service: 'location', action: 'reverse_geocode', params: { latitude: 39.9087, longitude: 116.3975 } } },
+        geocode: { required: 'address (non-empty string)', optional: 'max_items (1-10), locale, country (e.g. "CN")', example: { service: 'location', action: 'geocode', params: { address: '北京天安门' } } }
+      }
+    },
+    torch: {
+      service: 'torch',
+      summary: 'Device rear flashlight / torch control via Camera Kit (no camera permission needed).',
+      actions: {
+        status: { required: 'none', example: { service: 'torch', action: 'status', params: {} } },
+        on: { required: 'none', example: { service: 'torch', action: 'on', params: {} } },
+        off: { required: 'none', example: { service: 'torch', action: 'off', params: {} } },
+        toggle: { required: 'none', example: { service: 'torch', action: 'toggle', params: {} } },
+        auto: { required: 'none', example: { service: 'torch', action: 'auto', params: {} } },
+        set: { required: 'mode ("on"|"off"|"auto")', example: { service: 'torch', action: 'set', params: { mode: 'on' } } }
+      }
+    },
+    calendar: {
+      service: 'calendar',
+      summary: 'System Calendar accounts & events CRUD (load skill `hmos-calendar` for full schema).',
+      actions: {
+        list_calendars: { required: 'none' },
+        query_events: { optional: 'start_time, end_time, title, event_ids, calendar_id, expand_recurring' },
+        add_event: { required: 'title, start_time', optional: 'end_time, is_all_day, description, location, reminder_minutes, recurrence' },
+        update_event: { required: 'event_id', optional: 'title, start_time, end_time, description, location, reminder_minutes' },
+        delete_event: { required: 'event_id or event_ids' }
+      }
+    },
+    files: {
+      service: 'files',
+      summary: 'System File Manager (Download/<bundle>/) & Gallery bridge (load skill `hmos-files` for full schema).',
+      actions: {
+        get_public_dir: { required: 'none' },
+        list_files: { optional: 'path' },
+        write_text: { required: 'path, content', optional: 'append' },
+        export_file: { required: 'source_path', optional: 'dest_path' },
+        save_to_gallery: { required: 'source_path or paths' },
+        pick_files: { optional: 'mode, max_count, suffixes' }
+      }
+    }
+  };
+
   ctx.tools.register(defineTool({
     name: 'hmos_service',
-    description: 'Unified gateway for HarmonyOS native system Kit services bridged by Swai (e.g. "calendar", "files"). Always load the corresponding DSH skill (such as `hmos-calendar` or `hmos-files`) first for exact action names, parameter schemas, and safety rules.',
+    description: [
+      'Unified gateway for HarmonyOS native system Kit services ("calendar", "files", "torch", "device", "location", "notify"). Pass action="help" on any service to retrieve its complete JSON parameter schema & examples.',
+      'Key notify params: send { title, text, additional_text?, slot_type? }; list {}; cancel { id (>=50000) }; cancel_all {}.',
+      'Key device params: status/battery/network {}; clipboard_set { text, mime_type? }; vibrate { duration_ms? (10-5000), usage?, preset_id?, count? }; keep_screen_on { enabled }; window_brightness { brightness (0..1 or -1) }.',
+      'Key location params: status/last {}; current { priority? ("fast"|"accuracy"), timeout_ms?, include_address? }; reverse_geocode { latitude, longitude }; geocode { address }.',
+      'Key torch params: on/off/toggle/auto/status {}; set { mode ("on"|"off"|"auto") }.'
+    ].join(' '),
     parameters: {
       service: {
         type: 'string',
-        description: 'Target HarmonyOS native service name (e.g. "calendar", "files")',
+        description: 'Target HarmonyOS native service name ("calendar", "files", "torch", "device", "location", or "notify")',
         required: true
       },
       action: {
         type: 'string',
-        description: 'Action name defined by the service skill (e.g. "query_events", "add_event", "write_text", "export_file", "save_to_gallery")',
+        description: 'Action name for the service, or "help" to get exact parameter schemas & examples for that service.',
         required: true
       },
       params: {
         type: 'object',
         additionalProperties: true,
-        description: 'Optional action-specific JSON arguments documented in the matching skill'
+        description: 'Action-specific JSON object arguments (e.g. notify.send: { title: "完成", text: "详情" }; device.clipboard_set: { text: "..." }; location.reverse_geocode: { latitude: 39.9, longitude: 116.4 }; torch.set: { mode: "on" }).'
       }
     },
     output: {
@@ -1211,18 +1294,43 @@ export function apply(ctx) {
         };
       }
       if (!action) {
-        return { text: 'Error: Missing required parameter "action".' };
+        return { text: 'Error: Missing required parameter "action". Use action="help" to view available actions and parameter schemas.' };
       }
-      const extraParams = (args?.params && typeof args.params === 'object' && !Array.isArray(args.params))
-        ? args.params
-        : {};
+      if (action.toLowerCase() === 'help' || action.toLowerCase() === 'schema') {
+        const doc = HMOS_SERVICE_HELP[service];
+        return { text: JSON.stringify(doc || { service, error: 'No schema doc available' }, null, 2) };
+      }
+      let extraParams = {};
+      if (typeof args?.params === 'string' && args.params.trim().length > 0) {
+        try {
+          const parsed = JSON.parse(args.params);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            extraParams = parsed;
+          } else {
+            return { text: 'Error: Parameter "params" JSON string must decode to a JSON object.' };
+          }
+        } catch (parseErr) {
+          return { text: `Error: Invalid JSON string in "params": ${parseErr?.message || String(parseErr)}` };
+        }
+      } else if (args?.params && typeof args.params === 'object' && !Array.isArray(args.params)) {
+        extraParams = args.params;
+      }
       const payload = { ...extraParams, action };
-      const timeoutMs = (service === 'files' && ['save_to_gallery', 'save_as', 'pick_files', 'get_public_dir'].includes(action))
-        ? 90000
-        : 30000;
+      let timeoutMs = 30000;
+      if (service === 'files' && ['save_to_gallery', 'save_as', 'pick_files', 'get_public_dir'].includes(action)) {
+        timeoutMs = 90000;
+      } else if (service === 'torch' || service === 'device') {
+        timeoutMs = 10000;
+      } else if (service === 'location') {
+        timeoutMs = 35000;
+      } else if (service === 'notify') {
+        timeoutMs = 15000;
+      }
       const res = await dispatchSwaiTool(service, payload, timeoutMs, { signal: exec?.signal });
       return {
-        text: res.ok ? (res.output || 'Success') : `Error: ${res.error || `Native service "${service}" failed`}`
+        text: res.ok
+          ? (res.output || 'Success')
+          : `Error: ${res.error || `Native service "${service}" failed`} (Tip: call hmos_service({ service: "${service}", action: "help" }) for exact parameter schemas)`
       };
     }
   }));

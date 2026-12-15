@@ -1,7 +1,7 @@
 /*
  * Privileged Native Tool Registry for DeepSeek Harness (DSH) Bridge.
  * Dispatches HarmonyOS-native tools (bash, ui, run_code/offline_code, remote_bash,
- * calendar, files) invoked from DshToolBridge via executeRaw().
+ * calendar, files, torch, device, location, notify) invoked from DshToolBridge via executeRaw().
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -12,6 +12,10 @@ import { RunCodeTool } from './RunCodeTool';
 import { RemoteBashTool } from './RemoteBashTool';
 import { CalendarTool } from './CalendarTool';
 import { PublicFileTool } from './PublicFileTool';
+import { TorchTool } from './TorchTool';
+import { DeviceTool } from './DeviceTool';
+import { LocationTool } from './LocationTool';
+import { NotifyTool } from './NotifyTool';
 
 export class ToolRegistry {
   static getDefinitions(): ToolDefinition[] {
@@ -21,7 +25,11 @@ export class ToolRegistry {
       RunCodeTool.getDefinition(),
       RemoteBashTool.getDefinition(),
       CalendarTool.getDefinition(),
-      PublicFileTool.getDefinition()
+      PublicFileTool.getDefinition(),
+      TorchTool.getDefinition(),
+      DeviceTool.getDefinition(),
+      LocationTool.getDefinition(),
+      NotifyTool.getDefinition()
     ];
   }
 
@@ -40,6 +48,14 @@ export class ToolRegistry {
         return await CalendarTool.execute(id, args);
       case 'files':
         return await PublicFileTool.execute(id, args);
+      case 'torch':
+        return await TorchTool.execute(id, args);
+      case 'device':
+        return await DeviceTool.execute(id, args);
+      case 'location':
+        return await LocationTool.execute(id, args);
+      case 'notify':
+        return await NotifyTool.execute(id, args);
       default:
         return {
           toolCallId: id,

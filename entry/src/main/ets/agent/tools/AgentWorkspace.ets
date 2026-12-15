@@ -20,7 +20,25 @@ const DOMAIN: number = 0x0001;
 const TAG: string = 'AgentWorkspace';
 const DSH_RUNTIME_VERSION: string = '0.3.0-alpha.1';
 const DSH_ARCHIVE_STAMP: string = '0.3.0-alpha.1-slim1-bundle3-genui';
-const DSH_PATCH_STAMP: string = '0.3.0-alpha.1-perf35-genui';
+const DSH_PATCH_STAMP: string = '0.3.0-alpha.1-perf43-cleanup-baoyu';
+const BUILTIN_DSH_SKILLS: string[] = [
+  'hmos-calendar',
+  'hmos-files',
+  'hmos-device',
+  'hmos-location',
+  'hmos-notify',
+  'hmos-torch',
+  'hmos-ui-automation',
+  'hmos-app-control',
+  'hmos-network-helper',
+  'openharmony-diag',
+  'harmonyos-set-alarm',
+  'wechat-ui-automation'
+];
+const DEPRECATED_DSH_SKILLS: string[] = [
+  'hmos-reminder',
+  'baoyu-post-to-wechat'
+];
 const PUBLIC_STORAGE_PERMISSIONS: Permissions[] = [
   'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
   'ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY'
@@ -448,8 +466,25 @@ export class AgentWorkspace {
     }
     this.ensureDir(`${this.context.filesDir}/site-packages`);
     this.ensureDir(`${this.context.filesDir}/site-packages/swai_ui`);
-    // Always keep bridge scripts and built-in swai_ui Python SDK in sync with latest rawfiles
-    const bridgeSyncList: [string, string][] = [
+    const skillsDir = `${this.context.filesDir}/workspace/.dsh/skills`;
+    this.ensureDir(skillsDir);
+    // Remove deprecated/retired skills from device workspace
+    for (let dIdx = 0; dIdx < DEPRECATED_DSH_SKILLS.length; dIdx++) {
+      try {
+        const oldDir = `${skillsDir}/${DEPRECATED_DSH_SKILLS[dIdx]}`;
+        if (fs.accessSync(oldDir)) {
+          fs.rmdirSync(oldDir);
+        }
+      } catch (_rmOldErr) {}
+    }
+    // Always keep bridge scripts, built-in skills, and swai_ui Python SDK in sync with latest rawfiles
+    const bridgeSyncList: [string, string][] = [];
+    for (let sIdx = 0; sIdx < BUILTIN_DSH_SKILLS.length; sIdx++) {
+      const skillName = BUILTIN_DSH_SKILLS[sIdx];
+      this.ensureDir(`${skillsDir}/${skillName}`);
+      bridgeSyncList.push([`dsh_skills/${skillName}/SKILL.md`, `${skillsDir}/${skillName}/SKILL.md`]);
+    }
+    const coreBridgeEntries: [string, string][] = [
       ['dsh_bridge/bridge-client.mjs', `${runtimeDir}/bridge/bridge-client.mjs`],
       ['dsh_bridge/swai-fs-search.mjs', `${runtimeDir}/bridge/swai-fs-search.mjs`],
       ['dsh_bridge/swai-sharp.mjs', `${runtimeDir}/bridge/swai-sharp.mjs`],
@@ -469,6 +504,9 @@ export class AgentWorkspace {
       ['python_sdk/swai_ui/locators.py', `${this.context.filesDir}/site-packages/swai_ui/locators.py`],
       ['python_sdk/swai_ui/actions.py', `${this.context.filesDir}/site-packages/swai_ui/actions.py`]
     ];
+    for (let cIdx = 0; cIdx < coreBridgeEntries.length; cIdx++) {
+      bridgeSyncList.push(coreBridgeEntries[cIdx]);
+    }
 
     for (let i = 0; i < bridgeSyncList.length; i++) {
       const srcName = bridgeSyncList[i][0];
@@ -585,6 +623,12 @@ export class AgentWorkspace {
 
     // Always enforce HarmonyOS native image processor bridge for dsh-attachment-local (replaces sharp/libvips)
     this.patchDshAttachmentLocal(runtimeDir);
+
+    // Always hide the DeepSeek Harness brand logo from the sidebar header and collapsed rail
+    this.patchDshSidebarLogo(runtimeDir);
+
+    // Always redirect the sidebar "意见反馈" menu item to the native WeChat Official Account dialog
+    this.patchDshFeedbackAction(runtimeDir);
 
     try {
       const ccDir = `${runtimeDir}/.compile-cache`;
@@ -1051,6 +1095,111 @@ export class AgentWorkspace {
       }
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'Failed to patch dsh-attachment-local: %{public}s', `${e}`);
+    }
+  }
+
+  /**
+   * Patches @deepseek-ai/dsh-client-ui-sidebar/lib/client.js to remove the DeepSeek Harness
+   * brand logo from both the expanded sidebar header and the collapsed rail toggle button.
+   */
+  private patchDshSidebarLogo(runtimeDir: string): void {
+    try {
+      const sidebarPath = `${runtimeDir}/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js`;
+      if (!fs.accessSync(sidebarPath)) {
+        return;
+      }
+      let curContent = fs.readTextSync(sidebarPath);
+      if (curContent.includes('SWAI_HIDE_SIDEBAR_LOGO')) {
+        return;
+      }
+      let patched = false;
+
+      // 1. Remove expanded sidebar brand block inside logoRow (keeps the right-side toggle button)
+      const logoRowMarker = 'className:SidebarRoot_module_css_default.logoRow,"data-window-drag":true,children:[';
+      const logoRowToggleMarker = ',!darwinDesktop&&toggle]';
+      const logoRowIdx = curContent.indexOf(logoRowMarker);
+      if (logoRowIdx >= 0) {
+        const brandStart = logoRowIdx + logoRowMarker.length;
+        const toggleIdx = curContent.indexOf(logoRowToggleMarker, brandStart);
+        if (toggleIdx > brandStart) {
+          curContent = curContent.slice(0, brandStart) +
+            '/* SWAI_HIDE_SIDEBAR_LOGO */' +
+            curContent.slice(toggleIdx + 1);
+          patched = true;
+        }
+      }
+
+      // 2. Remove collapsed rail FishLogo mark and keep the sidebar panel toggle icon visible
+      const railStartMarker = '!wide&&!windowsTitlebar&&(0,react_jsx_runtime.jsx)(`span`,{className:SidebarRoot_module_css_default.railMark,';
+      const railEndMarker = ',(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.IconPanelLeftOutlineRegular,';
+      const railStart = curContent.indexOf(railStartMarker);
+      if (railStart >= 0) {
+        const railEnd = curContent.indexOf(railEndMarker, railStart);
+        if (railEnd > railStart) {
+          curContent = curContent.slice(0, railStart) +
+            'false' +
+            curContent.slice(railEnd);
+          patched = true;
+        }
+      }
+
+      const hidePanelIconCss = '.hHd-Xa_collapsed .hHd-Xa_toggle .hHd-Xa_panelIcon{display:none}';
+      if (curContent.includes(hidePanelIconCss)) {
+        curContent = curContent.replace(
+          hidePanelIconCss,
+          '.hHd-Xa_collapsed .hHd-Xa_toggle .hHd-Xa_panelIcon{display:inline}'
+        );
+        patched = true;
+      }
+
+      if (patched) {
+        const file = fs.openSync(sidebarPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        fs.writeSync(file.fd, curContent);
+        fs.closeSync(file);
+        hilog.info(DOMAIN, TAG, 'Enforced SWAI_HIDE_SIDEBAR_LOGO at %{public}s', sidebarPath);
+      } else {
+        hilog.warn(DOMAIN, TAG, 'SWAI_HIDE_SIDEBAR_LOGO targets not found in %{public}s', sidebarPath);
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'Failed to patch dsh-client-ui-sidebar logo: %{public}s', `${e}`);
+    }
+  }
+
+  /**
+   * Patches @deepseek-ai/dsh-client-ui-settings-account/lib/client.js so clicking "意见反馈"
+   * invokes window.swaiBridge.openFeedback() (showing the native WeChat Official Account QR modal)
+   * instead of opening an external feedback URL in the browser.
+   */
+  private patchDshFeedbackAction(runtimeDir: string): void {
+    try {
+      const accountPath = `${runtimeDir}/node_modules/@deepseek-ai/dsh-client-ui-settings-account/lib/client.js`;
+      if (!fs.accessSync(accountPath)) {
+        return;
+      }
+      let curContent = fs.readTextSync(accountPath);
+      if (curContent.includes('SWAI_FEEDBACK_WECHAT_OA')) {
+        return;
+      }
+      const startMarker = 'refreshAccount,contactUs(){';
+      const endMarker = '},showLogin(visible){';
+      const startIdx = curContent.indexOf(startMarker);
+      if (startIdx >= 0) {
+        const endIdx = curContent.indexOf(endMarker, startIdx + startMarker.length);
+        if (endIdx > startIdx) {
+          const replacement =
+            'refreshAccount,contactUs(){/* SWAI_FEEDBACK_WECHAT_OA */' +
+            'if(window.swaiBridge&&typeof window.swaiBridge.openFeedback===`function`){window.swaiBridge.openFeedback();return}';
+          curContent = curContent.slice(0, startIdx) + replacement + curContent.slice(endIdx);
+          const file = fs.openSync(accountPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+          fs.writeSync(file.fd, curContent);
+          fs.closeSync(file);
+          hilog.info(DOMAIN, TAG, 'Enforced SWAI_FEEDBACK_WECHAT_OA at %{public}s', accountPath);
+          return;
+        }
+      }
+      hilog.warn(DOMAIN, TAG, 'SWAI_FEEDBACK_WECHAT_OA target not found in %{public}s', accountPath);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'Failed to patch dsh-client-ui-settings-account feedback: %{public}s', `${e}`);
     }
   }
 

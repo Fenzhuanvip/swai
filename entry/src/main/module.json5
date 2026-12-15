@@ -93,6 +93,9 @@
       },
       {
         "name": "ohos.permission.SYSTEM_FLOAT_WINDOW"
+      },
+      {
+        "name": "ohos.permission.VIBRATE"
       }
     ],
     "definePermissions": [

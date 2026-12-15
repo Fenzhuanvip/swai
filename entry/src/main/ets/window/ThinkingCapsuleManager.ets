@@ -18,6 +18,11 @@ import fs from '@ohos.file.fs';
 import hilog from '@ohos.hilog';
 import { BridgeController } from '../common/BridgeController';
 import { AiFloatOverlayManager } from './AiFloatOverlayManager';
+import {
+  AutomationPresenceTracker,
+  classifyToolExternalAutomation,
+  DEFAULT_OWN_BUNDLE
+} from './AutomationPresenceTracker';
 
 const KNOWN_APP_LABELS: Record<string, string> = {
   'com.tencent.wechat': '微信',
@@ -395,9 +400,8 @@ export class ThinkingCapsuleManager {
   private displayMode: CapsuleDisplayMode = 'pip_and_live';
   private abortRequested: boolean = false;
   private stopRequestHandler: (() => void) | null = null;
-  private inBackground: boolean = false;
+  private presenceTracker: AutomationPresenceTracker = new AutomationPresenceTracker();
   private turnActive: boolean = false;
-  private automationActive: boolean = false;
   private activeToolDepth: number = 0;
   // True while the bridge reports a live LLM request (event 'thinking' ... 'thinking_end').
   private thinkingInFlight: boolean = false;
@@ -620,9 +624,23 @@ export class ThinkingCapsuleManager {
     });
   }
 
+  private getOwnBundleName(): string {
+    if (this.context && this.context.applicationInfo && this.context.applicationInfo.name) {
+      return this.context.applicationInfo.name;
+    }
+    return DEFAULT_OWN_BUNDLE;
+  }
+
+  private isOwnBundle(bundleOrApp: string): boolean {
+    const clean = bundleOrApp.trim();
+    if (clean.length === 0) {
+      return false;
+    }
+    return clean === this.getOwnBundleName() || clean === DEFAULT_OWN_BUNDLE;
+  }
+
   private syncFloatOverlayState(): void {
-    const active = this.enabled && (this.turnActive || this.automationActive ||
-      this.params.status === 'done' || this.params.status === 'error');
+    const active = this.enabled && (this.presenceTracker.shouldShowFloating() || this.floatOverlay.isVisible());
     const effectiveStatus = this.paused ? 'paused' : this.params.status;
     this.floatOverlay.syncState({
       active: active,
@@ -803,7 +821,7 @@ export class ThinkingCapsuleManager {
     }
     // HarmonyOS NEXT forbids calling startPiP() while the app is in background;
     // stopping PiP in background would prevent it from ever restoring.
-    if (this.inBackground) {
+    if (this.presenceTracker.isInBackground()) {
       return false;
     }
     this.temporarilyHidden = true;
@@ -829,7 +847,7 @@ export class ThinkingCapsuleManager {
       void this.floatOverlay.setPassThrough(false);
       return;
     }
-    if (this.enabled && (this.turnActive || this.automationActive) && this.inBackground && !this.floatOverlay.isAvailable()) {
+    if (this.enabled && this.presenceTracker.shouldShowFloating() && !this.floatOverlay.isAvailable()) {
       void this.ensurePiPStarted();
     }
   }
@@ -848,7 +866,7 @@ export class ThinkingCapsuleManager {
 
     if (!next) {
       this.turnActive = false;
-      this.automationActive = false;
+      this.presenceTracker.onTurnEnd();
       this.activeToolDepth = 0;
       this.clearAllTimers();
       await this.stopAllSurfaces();
@@ -865,14 +883,18 @@ export class ThinkingCapsuleManager {
     if (!this.enabled) {
       return;
     }
+    if (this.isOwnBundle(bundleOrApp)) {
+      this.onReturningToSelfApp();
+      return;
+    }
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
     this.abortRequested = false;
-    this.automationActive = true;
     this.turnActive = true;
 
     const now = Date.now();
+    this.presenceTracker.onExternalLaunchRequested(now);
     if (this.turnStartMs === 0 || !isActiveCapsuleStatus(this.params.status) || now - this.lastActivityMs > 45000) {
       this.turnStartMs = now;
       this.params.stepCount = 0;
@@ -895,9 +917,35 @@ export class ThinkingCapsuleManager {
     this.syncPipPlaybackControl(true);
 
     this.setPipAutoStart(this.displayMode !== 'live_only' && !this.floatOverlay.isAvailable());
-    this.startTicker();
-    this.syncSurfaces(true);
+    this.syncFloatOverlayState();
+    // Show floating overlay immediately ONLY if Swai is already in background (e.g. switching
+    // from one external app to another). When Swai is still in foreground, onAppBackground()
+    // will present the prewarmed overlay right as the external app covers Swai.
+    if (this.presenceTracker.shouldShowFloating(now)) {
+      this.startTicker();
+      this.syncSurfaces(true);
+    }
     this.syncAppStorage();
+  }
+
+  onExternalLaunchFailed(): void {
+    this.presenceTracker.onExternalLaunchFailed();
+    if (!this.presenceTracker.shouldShowFloating()) {
+      this.setPipAutoStart(false);
+      if (!this.presenceTracker.isInBackground()) {
+        void this.stopAllSurfaces();
+      }
+    }
+    this.syncAppStorage();
+  }
+
+  onReturningToSelfApp(): void {
+    this.presenceTracker.onReturningToSelfApp();
+    this.clearDismissTimer();
+    this.clearLiveViewStopTimer();
+    this.stopTicker();
+    this.setPipAutoStart(false);
+    void this.stopAllSurfaces();
   }
 
   private pushStepTrail(nextHeadline: string): void {
@@ -976,15 +1024,20 @@ export class ThinkingCapsuleManager {
     if (!this.enabled) {
       return;
     }
+    if (this.isOwnBundle(appBundle)) {
+      this.onReturningToSelfApp();
+      return;
+    }
     const cleanStep = stepText.replace(/\s+/g, ' ').trim();
     if (cleanStep.length === 0) {
       return;
     }
+    const now = Date.now();
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
-    this.lastActivityMs = Date.now();
+    this.lastActivityMs = now;
     this.turnActive = true;
-    this.automationActive = true;
+    this.presenceTracker.onExternalAction(now);
     if (appBundle.trim().length > 0) {
       const lbl = this.resolveAppLabel(appBundle);
       if (lbl.length > 0) {
@@ -1005,7 +1058,7 @@ export class ThinkingCapsuleManager {
     this.params.subtext = DEFAULT_INTERACTIVE_HINT;
     this.nodeController.updateParams(this.params);
     this.syncPipPlaybackControl(true);
-    if (this.inBackground || this.automationActive || this.pipActive) {
+    if (this.presenceTracker.shouldShowFloating(now)) {
       this.startTicker();
       this.syncSurfaces(false);
     }
@@ -1017,14 +1070,16 @@ export class ThinkingCapsuleManager {
       return;
     }
     const clean = summary.replace(/\s+/g, ' ').trim();
+    const now = Date.now();
     this.clearSafetyIdleTimer();
-    this.lastActivityMs = Date.now();
+    this.lastActivityMs = now;
+    this.presenceTracker.onExternalAction(now);
     this.params.status = 'deciding';
     this.params.badgeLabel = '快速判断';
     this.params.headline = clean.length > 0 ? clean : '正在快速判断当前页面状态';
     this.params.subtext = 'System One 毫秒级分支判定中';
     this.nodeController.updateParams(this.params);
-    if (this.inBackground || this.automationActive || this.pipActive) {
+    if (this.presenceTracker.shouldShowFloating(now)) {
       this.syncSurfaces(false);
     }
     this.syncAppStorage();
@@ -1035,9 +1090,10 @@ export class ThinkingCapsuleManager {
       return;
     }
     const clean = summary.replace(/\s+/g, ' ').trim();
+    const now = Date.now();
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
-    this.lastActivityMs = Date.now();
+    this.lastActivityMs = now;
     this.params.status = 'confirm';
     this.params.badgeLabel = '待你确认';
     this.params.headline = clean.length > 0 ? clean : '涉及敏感操作，请确认后继续';
@@ -1045,7 +1101,7 @@ export class ThinkingCapsuleManager {
     this.params.progressPct = 100;
     this.nodeController.updateParams(this.params);
     this.syncPipPlaybackControl(false);
-    if (this.inBackground || this.automationActive || this.pipActive) {
+    if (this.presenceTracker.shouldShowFloating(now)) {
       this.syncSurfaces(true);
     }
     this.syncAppStorage();
@@ -1059,6 +1115,7 @@ export class ThinkingCapsuleManager {
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
     this.abortRequested = false;
+    this.presenceTracker.onTurnStart();
 
     const now = Date.now();
     this.turnActive = true;
@@ -1073,14 +1130,17 @@ export class ThinkingCapsuleManager {
     this.params.appLabel = '';
     this.params.headline = '正在理解任务需求';
     this.params.subtext = DEFAULT_INTERACTIVE_HINT;
+    this.recentSteps = [];
+    this.paused = false;
     this.nodeController.updateParams(this.params);
-    this.writePiPStateHint();
-    this.syncPipPlaybackControl(true);
-
-    if (this.inBackground || this.automationActive || this.pipActive) {
-      this.startTicker();
-      this.syncSurfaces(false);
+    this.setPipAutoStart(false);
+    if (this.floatOverlay.isVisible() || this.pipActive || this.pipStarting || this.liveViewActive || this.notificationActive) {
+      void this.stopAllSurfaces();
+    } else {
+      this.syncFloatOverlayState();
+      this.writePiPStateHint();
     }
+    this.syncPipPlaybackControl(false);
     this.syncAppStorage();
   }
 
@@ -1095,13 +1155,14 @@ export class ThinkingCapsuleManager {
     if (!this.turnActive || this.activeToolDepth > 0) {
       return;
     }
-    this.lastActivityMs = Date.now();
+    const now = Date.now();
+    this.lastActivityMs = now;
     this.params.status = 'thinking';
     this.params.badgeLabel = '思考中';
     this.params.headline = this.params.stepCount > 0 ? '正在分析界面并规划下一步' : '正在规划执行步骤';
     this.params.subtext = DEFAULT_INTERACTIVE_HINT;
     this.nodeController.updateParams(this.params);
-    if (this.inBackground || this.automationActive || this.pipActive) {
+    if (this.presenceTracker.shouldShowFloating(now)) {
       this.syncSurfaces(false);
     }
     this.syncAppStorage();
@@ -1116,72 +1177,67 @@ export class ThinkingCapsuleManager {
     this.scheduleSafetyIdleDone();
   }
 
-  private isExternalUiAutomationTool(toolName: string, argsJson: string): boolean {
-    if (toolName === 'jev_decide') {
-      return true;
-    }
-    if (toolName !== 'ui') {
-      return false;
-    }
-    try {
-      let args: Record<string, Object> = {};
-      if (argsJson && argsJson.trim().length > 0) {
-        args = JSON.parse(argsJson) as Record<string, Object>;
-      }
-      const action = typeof args['action'] === 'string' ? (args['action'] as string).trim() : '';
-      // Swai-internal browser overlay & app inventory queries are not cross-app screen control
-      if (action === 'show_browser_overlay' || action === 'list_apps') {
-        return false;
-      }
-    } catch (_err) {
-      // Fallback: treat malformed ui tool call as UI automation
-    }
-    return true;
-  }
-
   onToolStart(toolName: string, argsJson: string): void {
     if (!this.enabled) {
       return;
     }
-    const isUiAutomation = this.isExternalUiAutomationTool(toolName, argsJson);
+    const now = Date.now();
+    const signal = classifyToolExternalAutomation(toolName, argsJson, this.getOwnBundleName());
     // A running tool means the model stream that produced it has already ended.
     this.thinkingInFlight = false;
     this.clearDismissTimer();
     this.clearSafetyIdleTimer();
     this.clearLiveViewStopTimer();
 
-    const now = Date.now();
+    if (signal.kind === 'return_self') {
+      if (this.turnActive) {
+        this.activeToolDepth += 1;
+        this.lastActivityMs = now;
+      }
+      this.onReturningToSelfApp();
+      return;
+    }
+
+    let armedExternal = false;
+    if (signal.kind === 'start_external') {
+      this.presenceTracker.onExternalLaunchRequested(now);
+      armedExternal = true;
+    } else if (signal.kind === 'external_action') {
+      armedExternal = this.presenceTracker.onExternalAction(now);
+    }
+
     if (!this.turnActive) {
-      // Only external UI/Jev automation tools may implicitly start a capsule turn when no explicit turn_start arrived;
-      // internal DSH background bash/status checks or in-app browser overlay calls must not wake the floating overlay.
-      if (!isUiAutomation) {
+      // Only genuinely active external-app operations may implicitly start a capsule turn when
+      // no explicit turn_start arrived; internal/foreground tool calls must not wake the overlay.
+      if (!armedExternal) {
         return;
       }
       this.turnActive = true;
-      this.automationActive = true;
       this.abortRequested = false;
       this.turnStartMs = now;
       this.params.stepCount = 0;
       this.params.elapsedSec = 0;
       this.params.prevStep = '';
       this.params.progressPct = 16;
-      if (this.activeToolDepth === 0 && !this.automationActive) {
-        this.params.appLabel = '';
-      }
-    } else {
-      if (isUiAutomation) {
-        this.automationActive = true;
-      }
-      if (this.turnStartMs === 0 || now - this.lastActivityMs > 45000) {
-        this.turnStartMs = now;
-        this.params.stepCount = 0;
-        this.params.elapsedSec = 0;
-        this.params.prevStep = '';
-        this.params.progressPct = 16;
-      }
+      this.recentSteps = [];
+      this.paused = false;
+      this.params.appLabel = '';
+    } else if (this.turnStartMs === 0 || now - this.lastActivityMs > 45000) {
+      this.turnStartMs = now;
+      this.params.stepCount = 0;
+      this.params.elapsedSec = 0;
+      this.params.prevStep = '';
+      this.params.progressPct = 16;
     }
     this.activeToolDepth += 1;
     this.lastActivityMs = now;
+
+    if (signal.targetBundle.length > 0 && !this.isOwnBundle(signal.targetBundle)) {
+      const lbl = this.resolveAppLabel(signal.targetBundle);
+      if (lbl.length > 0) {
+        this.params.appLabel = lbl;
+      }
+    }
 
     const stepDesc = this.formatToolStep(toolName, argsJson);
     this.pushStepTrail(stepDesc);
@@ -1202,7 +1258,10 @@ export class ThinkingCapsuleManager {
     this.nodeController.updateParams(this.params);
     this.syncPipPlaybackControl(true);
 
-    if (this.inBackground || this.automationActive || this.pipActive) {
+    if (signal.kind === 'start_external' && !this.presenceTracker.isInBackground()) {
+      this.setPipAutoStart(this.displayMode !== 'live_only' && !this.floatOverlay.isAvailable());
+      this.syncFloatOverlayState();
+    } else if (this.presenceTracker.shouldShowFloating(now)) {
       this.setPipAutoStart(this.displayMode !== 'live_only' && !this.floatOverlay.isAvailable());
       this.startTicker();
       this.syncSurfaces(false);
@@ -1218,15 +1277,21 @@ export class ThinkingCapsuleManager {
       this.activeToolDepth -= 1;
     }
     this.thinkingInFlight = false;
-    this.lastActivityMs = Date.now();
-    if (isError && this.turnActive) {
-      const baseDesc = this.formatToolStep(toolName, argsJson);
-      this.params.status = 'running';
-      this.params.badgeLabel = '重试中';
-      this.params.headline = `${baseDesc} · 调整中`;
-      this.nodeController.updateParams(this.params);
-      if (this.inBackground || this.automationActive || this.pipActive) {
-        this.syncSurfaces(false);
+    const now = Date.now();
+    this.lastActivityMs = now;
+    if (isError) {
+      const signal = classifyToolExternalAutomation(toolName, argsJson, this.getOwnBundleName());
+      if (signal.kind === 'start_external' && !this.presenceTracker.isInBackground()) {
+        this.onExternalLaunchFailed();
+      } else if (this.turnActive) {
+        const baseDesc = this.formatToolStep(toolName, argsJson);
+        this.params.status = 'running';
+        this.params.badgeLabel = '重试中';
+        this.params.headline = `${baseDesc} · 调整中`;
+        this.nodeController.updateParams(this.params);
+        if (this.presenceTracker.shouldShowFloating(now)) {
+          this.syncSurfaces(false);
+        }
       }
     }
     this.scheduleSafetyIdleDone();
@@ -1236,14 +1301,18 @@ export class ThinkingCapsuleManager {
   onTurnComplete(summary: string): void {
     if (!this.enabled) {
       this.turnActive = false;
-      this.automationActive = false;
+      this.presenceTracker.onTurnEnd();
       this.activeToolDepth = 0;
       return;
     }
+    const hadActiveExternalSurface = this.presenceTracker.shouldShowFloating() ||
+      this.floatOverlay.isVisible() || this.pipActive || this.liveViewActive || this.notificationActive;
+    const isInBackground = this.presenceTracker.isInBackground();
+
     this.clearSafetyIdleTimer();
     this.stopTicker();
     this.turnActive = false;
-    this.automationActive = false;
+    this.presenceTracker.onTurnEnd();
     this.activeToolDepth = 0;
     this.thinkingInFlight = false;
     this.setPipAutoStart(false);
@@ -1259,10 +1328,8 @@ export class ThinkingCapsuleManager {
     this.nodeController.updateParams(this.params);
     this.syncFloatOverlayState();
 
-    const hasFloatingVisible = this.inBackground || this.floatOverlay.isVisible() ||
-      this.pipActive || this.liveViewActive || this.notificationActive;
-    if (!hasFloatingVisible) {
-      this.stopAllSurfaces();
+    if (!isInBackground || !hadActiveExternalSurface) {
+      void this.stopAllSurfaces();
       this.syncAppStorage();
       return;
     }
@@ -1279,14 +1346,18 @@ export class ThinkingCapsuleManager {
   onTurnError(reason: string): void {
     if (!this.enabled) {
       this.turnActive = false;
-      this.automationActive = false;
+      this.presenceTracker.onTurnEnd();
       this.activeToolDepth = 0;
       return;
     }
+    const hadActiveExternalSurface = this.presenceTracker.shouldShowFloating() ||
+      this.floatOverlay.isVisible() || this.pipActive || this.liveViewActive || this.notificationActive;
+    const isInBackground = this.presenceTracker.isInBackground();
+
     this.clearSafetyIdleTimer();
     this.stopTicker();
     this.turnActive = false;
-    this.automationActive = false;
+    this.presenceTracker.onTurnEnd();
     this.activeToolDepth = 0;
     this.thinkingInFlight = false;
     this.setPipAutoStart(false);
@@ -1300,10 +1371,8 @@ export class ThinkingCapsuleManager {
     this.nodeController.updateParams(this.params);
     this.syncFloatOverlayState();
 
-    const hasFloatingVisible = this.inBackground || this.floatOverlay.isVisible() ||
-      this.pipActive || this.liveViewActive || this.notificationActive;
-    if (!hasFloatingVisible) {
-      this.stopAllSurfaces();
+    if (!isInBackground || !hadActiveExternalSurface) {
+      void this.stopAllSurfaces();
       this.syncAppStorage();
       return;
     }
@@ -1319,10 +1388,14 @@ export class ThinkingCapsuleManager {
   }
 
   onAppForeground(): void {
-    this.inBackground = false;
+    // Returning to Swai immediately exits external-app automation mode so subsequently
+    // leaving Swai will NOT resurrect the floating overlay unless a new external operation starts.
+    this.presenceTracker.onAppForeground();
     this.clearDismissTimer();
     this.clearLiveViewStopTimer();
     this.setPipAutoStart(false);
+    this.paused = false;
+    this.stopTicker();
 
     if (this.floatOverlay.isVisible()) {
       void this.floatOverlay.hide();
@@ -1330,24 +1403,21 @@ export class ThinkingCapsuleManager {
     if (this.pipActive || this.pipStarting) {
       this.stopPiP();
     }
-    if (!this.turnActive && this.activeToolDepth === 0) {
-      this.automationActive = false;
-      this.paused = false;
-      this.stopTicker();
-      this.stopLiveViewSurface();
-      this.cancelNotificationFallback();
-    }
+    this.stopLiveViewSurface();
+    this.cancelNotificationFallback();
     this.syncFloatOverlayState();
+    this.writePiPStateHint();
     this.syncAppStorage();
   }
 
   onAppBackground(): void {
-    this.inBackground = true;
+    const now = Date.now();
+    const shouldShow = this.presenceTracker.onAppBackground(now);
     if (!this.enabled) {
       return;
     }
     // Only show floating overlay / edge beam in background when cross-app UI automation is active.
-    if (this.automationActive) {
+    if (shouldShow) {
       if (!isActiveCapsuleStatus(this.params.status)) {
         this.params.status = 'running';
         this.params.badgeLabel = '执行中';
@@ -1369,7 +1439,7 @@ export class ThinkingCapsuleManager {
   async destroy(): Promise<void> {
     this.clearAllTimers();
     this.turnActive = false;
-    this.automationActive = false;
+    this.presenceTracker.reset();
     this.activeToolDepth = 0;
     this.paused = false;
     await this.stopAllSurfaces();
@@ -1426,7 +1496,7 @@ export class ThinkingCapsuleManager {
       };
       const controller = await PiPWindow.create(config, this.xComponentNode);
       this.pipController = controller;
-      this.setPipAutoStart(this.turnActive || this.automationActive || this.activeToolDepth > 0);
+      this.setPipAutoStart(this.presenceTracker.isExternalAppActive() && !this.floatOverlay.isAvailable());
       controller.on('stateChange', (state: PiPWindow.PiPState, reason: string) => {
         hilog.info(DOMAIN, TAG, 'PiP stateChange=%{public}d reason=%{public}s', state, reason);
         if (state === PiPWindow.PiPState.ABOUT_TO_START) {
@@ -1435,7 +1505,7 @@ export class ThinkingCapsuleManager {
         } else if (state === PiPWindow.PiPState.STARTED) {
           this.pipStarting = false;
           this.pipActive = true;
-          this.syncPipPlaybackControl(this.turnActive || this.automationActive);
+          this.syncPipPlaybackControl(this.presenceTracker.isExternalAppActive());
           this.refreshPiPWindowInfo();
           this.writePiPStateHint();
         } else if (
@@ -1514,7 +1584,8 @@ export class ThinkingCapsuleManager {
    * is already too late.
    */
   async waitUntilCapsuleReadyForBackground(): Promise<void> {
-    if (!this.enabled || this.displayMode === 'live_only' || !this.context || !this.uiContext || this.inBackground) {
+    if (!this.enabled || this.displayMode === 'live_only' || !this.context || !this.uiContext ||
+      this.presenceTracker.isInBackground()) {
       return;
     }
     // Primary: prewarm dual TYPE_FLOAT in foreground so it can show/hide freely in background
@@ -1539,7 +1610,7 @@ export class ThinkingCapsuleManager {
     }
     // WMS rejects PiP creation unless the main window is shown, which is never the case once
     // the app is in background: rely on auto-start / an already running PiP there instead.
-    if (this.inBackground) {
+    if (this.presenceTracker.isInBackground()) {
       return Promise.resolve();
     }
     this.pipStarting = true;
@@ -1589,9 +1660,19 @@ export class ThinkingCapsuleManager {
     }
     this.syncFloatOverlayState();
 
-    const wantFloating = this.displayMode !== 'live_only' &&
-      this.automationActive &&
+    const shouldShow = this.presenceTracker.shouldShowFloating() &&
       isActiveCapsuleStatus(this.params.status);
+    if (!shouldShow) {
+      if (isActiveCapsuleStatus(this.params.status) && this.floatOverlay.isVisible()) {
+        await this.floatOverlay.hide();
+        this.syncFloatOverlayState();
+        this.writePiPStateHint();
+        this.syncAppStorage();
+      }
+      return;
+    }
+
+    const wantFloating = this.displayMode !== 'live_only';
 
     if (wantFloating && this.floatOverlay.isAvailable()) {
       // Primary: Pure Dual TYPE_FLOAT (never stack PiPWindow on top)
@@ -1869,6 +1950,7 @@ export class ThinkingCapsuleManager {
       if (this.dismissCountdownSec <= 0) {
         this.clearDismissTimer();
         void this.floatOverlay.hide();
+        this.syncFloatOverlayState();
         this.stopPiP();
         this.stopLiveViewSurface();
         this.syncAppStorage();
@@ -2018,7 +2100,25 @@ export class ThinkingCapsuleManager {
     }
     if (toolName === 'hmos_service') {
       const service = typeof args['service'] === 'string' ? (args['service'] as string) : '';
-      return service === 'calendar' ? '正在管理系统日历' : (service === 'files' ? '正在处理系统文件' : '正在调用系统服务');
+      if (service === 'calendar') {
+        return '正在管理系统日历';
+      }
+      if (service === 'files') {
+        return '正在处理系统文件';
+      }
+      if (service === 'torch') {
+        return '正在控制手电筒';
+      }
+      if (service === 'device') {
+        return '正在访问设备状态与工具';
+      }
+      if (service === 'location') {
+        return '正在获取设备定位信息';
+      }
+      if (service === 'notify') {
+        return '正在管理系统通知';
+      }
+      return '正在调用系统服务';
     }
     if (toolName.startsWith('browser_')) {
       return '正在操作内置浏览器';
@@ -2072,6 +2172,52 @@ export class ThinkingCapsuleManager {
         return '正在清理公共目录文件';
       }
       return '正在访问系统公共文件目录';
+    }
+    if (toolName === 'torch') {
+      const action = typeof args['action'] === 'string' ? (args['action'] as string).trim().toLowerCase() : '';
+      if (action === 'on' || action === 'open' || action === 'turn_on' || action === 'enable') {
+        return '正在打开手电筒';
+      }
+      if (action === 'off' || action === 'close' || action === 'turn_off' || action === 'disable') {
+        return '正在关闭手电筒';
+      }
+      if (action === 'toggle') {
+        return '正在切换手电筒状态';
+      }
+      if (action === 'status' || action === 'get_status' || action === 'state') {
+        return '正在查询手电筒状态';
+      }
+      return '正在控制手电筒';
+    }
+    if (toolName === 'device') {
+      const action = typeof args['action'] === 'string' ? (args['action'] as string).trim().toLowerCase() : '';
+      if (action === 'clipboard_set' || action === 'copy' || action === 'set_clipboard') {
+        return '正在写入系统剪贴板';
+      }
+      if (action === 'vibrate' || action === 'stop_vibrate') {
+        return '正在控制设备震动反馈';
+      }
+      if (action === 'keep_screen_on' || action === 'window_brightness' || action === 'set_brightness') {
+        return '正在调整应用窗口显示';
+      }
+      return '正在查询设备与网络状态';
+    }
+    if (toolName === 'location') {
+      const action = typeof args['action'] === 'string' ? (args['action'] as string).trim().toLowerCase() : '';
+      if (action === 'reverse_geocode' || action === 'geocode') {
+        return '正在解析地理编码地址';
+      }
+      return '正在获取设备当前位置';
+    }
+    if (toolName === 'notify') {
+      const action = typeof args['action'] === 'string' ? (args['action'] as string).trim().toLowerCase() : '';
+      if (action === 'send' || action === 'notify' || action === 'publish' || action === 'send_notification') {
+        return '正在发送系统通知';
+      }
+      if (action === 'cancel' || action === 'cancel_all' || action === 'cancel_notification' || action === 'cancel_all_notifications') {
+        return '正在清理系统通知';
+      }
+      return '正在查询系统通知';
     }
     if (toolName === 'capture_screen') {
       return '正在截取并识别屏幕画面';

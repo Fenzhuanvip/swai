@@ -346,16 +346,21 @@ export class UiTool {
     const explicitAbility = typeof args['ability_name'] === 'string' ? (args['ability_name'] as string).trim() : '';
     const ability = explicitAbility.length > 0 ? explicitAbility : await UiTool.resolveMainAbility(rawBundle);
     const wantSplitScreen = args['split_screen'] === true;
-    const isExternalApp = rawBundle !== 'com.shuwei.shellbridge';
+    const abilityContext = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    const ownBundle = (abilityContext && abilityContext.applicationInfo && abilityContext.applicationInfo.name)
+      ? abilityContext.applicationInfo.name
+      : 'com.shuwei.shellbridge';
+    const isExternalApp = rawBundle !== ownBundle && rawBundle !== 'com.shuwei.shellbridge';
 
-    if (isExternalApp && !wantSplitScreen) {
+    if (!isExternalApp) {
+      ThinkingCapsuleManager.getInstance().onReturningToSelfApp();
+    } else if (!wantSplitScreen) {
       const capsule = ThinkingCapsuleManager.getInstance();
       capsule.prepareForExternalApp(rawBundle);
       await capsule.waitUntilCapsuleReadyForBackground();
     }
 
     let launched = false;
-    const abilityContext = AppStorage.get<common.UIAbilityContext>('abilityContext');
     if (abilityContext && isExternalApp) {
       try {
         const want: Want = { bundleName: rawBundle, abilityName: ability };
@@ -385,6 +390,9 @@ export class UiTool {
         }
       }
       if (!res.ok) {
+        if (isExternalApp && !wantSplitScreen) {
+          ThinkingCapsuleManager.getInstance().onExternalLaunchFailed();
+        }
         return UiTool.fail(
           toolCallId,
           `Failed to launch app ${rawBundle}/${ability}: ${res.error.length > 0 ? res.error : `exit ${res.exitCode}`}`,

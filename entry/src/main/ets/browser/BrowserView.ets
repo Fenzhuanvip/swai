@@ -47,6 +47,7 @@ export struct BrowserView {
   private nextPopupId: number = 1;
   private browserManager: BrowserManager = BrowserManager.getInstance();
   private pipState: BrowserPipState = BrowserPipState.getInstance();
+  private initialSrc: string = 'about:blank';
   private webAttached: boolean = false;
   private renderNeedsRecover: boolean = false;
   private recoverAttempts: number = 0;
@@ -58,11 +59,17 @@ export struct BrowserView {
       webview.WebCookieManager.putAcceptCookieEnabled(true);
       webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
     } catch (_e) {}
-    this.urlInput = this.browserManager.currentUrl;
-    this.currentLoadedUrl = this.browserManager.currentUrl;
+    this.initialSrc = this.browserManager.consumeInitialSrc();
+    this.urlInput = this.initialSrc;
+    this.currentLoadedUrl = this.initialSrc;
     this.pageTitle = this.browserManager.currentTitle || '浏览器';
     this.cdpConnected = this.browserManager.cdpConnected;
     this.checkCdpConnection();
+  }
+
+  aboutToDisappear(): void {
+    this.webAttached = false;
+    this.browserManager.notifyViewDisappear();
   }
 
   private onAppForegroundTick(): void {
@@ -394,17 +401,23 @@ export struct BrowserView {
 
       // 3. Full-height ArkWeb Viewport + Real Child Popup Web Layer (preserves window.opener for OAuth)
       Stack() {
-        Web({ src: this.browserManager.currentUrl, controller: this.browserManager.controller })
+        Web({ src: this.initialSrc, controller: this.browserManager.controller })
           .onControllerAttached(() => {
             this.webAttached = true;
             this.browserManager.notifyControllerAttached();
-            if (this.renderNeedsRecover) {
+            const pending = this.browserManager.consumePendingUrl();
+            if (pending.length > 0 && pending !== this.currentLoadedUrl) {
+              this.urlInput = pending;
+              this.currentLoadedUrl = pending;
+              try {
+                this.browserManager.controller.loadUrl(pending);
+              } catch (err) {
+                hilog.warn(0x3F00, 'BrowserView', 'onControllerAttached loadUrl error: %{public}s', `${err}`);
+              }
+            } else if (this.renderNeedsRecover) {
               this.recoverWebview('controller_attached');
             }
             this.checkCdpConnection();
-          })
-          .onAppear(() => {
-            this.browserManager.notifyControllerAttached();
           })
           .domStorageAccess(true)
           .fileAccess(true)

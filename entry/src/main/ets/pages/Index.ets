@@ -29,13 +29,14 @@ import {
 } from '../agent';
 import { BrowserManager } from '../browser/BrowserManager';
 import { ThinkingCapsuleManager } from '../window/ThinkingCapsuleManager';
-import { BrowserPipState, PipGlowStatus } from '../browser/BrowserPipState';
+import { BrowserPipState, PipGlowStatus, PipMode } from '../browser/BrowserPipState';
 import { BrowserHomeView } from '../browser/BrowserHomeView';
 import { BrowserFloatingPip } from '../browser/BrowserFloatingPip';
 import { SideDrawer } from '../components/SideDrawer';
 import { DeveloperDebugGuide } from '../components/DeveloperDebugGuide';
 import { RemoteSshPage, RemoteSshPageController } from '../components/RemoteSshPage';
 import { AboutPage } from '../components/AboutPage';
+import { WechatFeedbackDialog } from '../components/WechatFeedbackDialog';
 import { BackgroundKeepAliveManager } from '../service/BackgroundKeepAliveManager';
 import { AppUpdateManager } from '../service/AppUpdateManager';
 
@@ -47,10 +48,16 @@ interface StaticMimeMeta {
 class SwaiWebBridge {
   private onUiMountedCallback?: () => void;
   private onOpenSettingsCallback?: () => void;
+  private onOpenFeedbackCallback?: () => void;
 
-  constructor(onUiMountedCallback?: () => void, onOpenSettingsCallback?: () => void) {
+  constructor(
+    onUiMountedCallback?: () => void,
+    onOpenSettingsCallback?: () => void,
+    onOpenFeedbackCallback?: () => void
+  ) {
     this.onUiMountedCallback = onUiMountedCallback;
     this.onOpenSettingsCallback = onOpenSettingsCallback;
+    this.onOpenFeedbackCallback = onOpenFeedbackCallback;
   }
 
   notifyUiMounted(): void {
@@ -66,17 +73,21 @@ class SwaiWebBridge {
     }
   }
 
+  openFeedback(): void {
+    hilog.info(0x3F00, 'Index', 'SwaiWebBridge openFeedback');
+    if (this.onOpenFeedbackCallback) {
+      this.onOpenFeedbackCallback();
+    }
+  }
+
   openUrl(url: string): void {
     if (!url || url.length === 0 || url === 'about:blank') {
       return;
     }
     hilog.info(0x3F00, 'Index', 'SwaiWebBridge openUrl: %{public}s', url);
+    BrowserManager.getInstance().navigateToUrl(url);
+    BrowserPipState.getInstance().setGlow(PipGlowStatus.NORMAL);
     BrowserPipState.getInstance().showExpanded();
-    BrowserManager.getInstance().ensureControllerAttached(3000).then(() => {
-      BrowserManager.getInstance().controller.loadUrl(url);
-    }).catch((err: Error) => {
-      hilog.warn(0x3F00, 'Index', 'SwaiWebBridge loadUrl error: %{public}s', JSON.stringify(err));
-    });
   }
 
   copyToClipboard(text: string): void {
@@ -105,6 +116,8 @@ struct Index {
     this.markDshUiReady('js_mount');
   }, () => {
     this.isDrawerOpen = true;
+  }, () => {
+    this.isFeedbackDialogOpen = true;
   });
   // Shell Console States
   @State private host: string = '127.0.0.1';
@@ -120,6 +133,7 @@ struct Index {
   @State private isRemoteSshOpen: boolean = false;
   private remoteSshController: RemoteSshPageController = new RemoteSshPageController();
   @State private isAboutOpen: boolean = false;
+  @State private isFeedbackDialogOpen: boolean = false;
   @StorageProp('appUpdateShowBadge') @Watch('syncSettingsUpdateBadge') appUpdateShowBadge: boolean = false;
   @StorageProp('appForegroundTick') @Watch('onAppForegroundTick') appForegroundTick: number = 0;
   @StorageLink('swaiFileViewerPath') fileViewerPath: string = '';
@@ -185,9 +199,11 @@ struct Index {
       webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
     } catch (_cookieErr) {}
     this.removeOverlayListener = BrowserManager.getInstance().onShowOverlay(() => {
-      // Mika-styled Picture-in-Picture floating window
-      BrowserPipState.getInstance().showMini();
-      BrowserPipState.getInstance().setGlow(PipGlowStatus.RUNNING);
+      // Mika-styled Picture-in-Picture floating window (never shrink an already-expanded drawer)
+      if (BrowserPipState.getInstance().mode === PipMode.HIDDEN) {
+        BrowserPipState.getInstance().showMini();
+        BrowserPipState.getInstance().setGlow(PipGlowStatus.RUNNING);
+      }
     });
     const onBridgeSnapshot = (snap: HdcDebugSnapshot): void => {
       this.applyDebugSnapshot(snap);
@@ -764,6 +780,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.isFeedbackDialogOpen) {
+      this.isFeedbackDialogOpen = false;
+      return true;
+    }
     if (this.isFileViewerOpen) {
       this.isFileViewerOpen = false;
       return true;
@@ -1716,7 +1736,7 @@ struct Index {
             .javaScriptProxy({
               object: this.swaiWebBridge,
               name: 'swaiBridge',
-              methodList: ['openUrl', 'copyToClipboard', 'notifyUiMounted', 'openSettings'],
+              methodList: ['openUrl', 'copyToClipboard', 'notifyUiMounted', 'openSettings', 'openFeedback'],
               controller: this.dshWebviewController
             })
             .onInterceptRequest((event?: OnInterceptRequestEvent): WebResourceResponse => {
@@ -2013,14 +2033,10 @@ struct Index {
           onBack: () => {
             this.exitSubpageToParent();
           },
-          onLaunchUrl: async (url: string) => {
+          onLaunchUrl: (url: string) => {
+            BrowserManager.getInstance().navigateToUrl(url);
+            BrowserPipState.getInstance().setGlow(PipGlowStatus.NORMAL);
             BrowserPipState.getInstance().showExpanded();
-            try {
-              await BrowserManager.getInstance().ensureControllerAttached(3000);
-              BrowserManager.getInstance().controller.loadUrl(url);
-            } catch (err) {
-              hilog.warn(0x0001, 'Index', 'loadUrl error: %{public}s', JSON.stringify(err));
-            }
           }
         })
         .width('100%')
@@ -2054,14 +2070,9 @@ struct Index {
         },
         onOpenUrl: (url: string) => {
           this.isDrawerOpen = false;
+          BrowserManager.getInstance().navigateToUrl(url);
+          BrowserPipState.getInstance().setGlow(PipGlowStatus.NORMAL);
           BrowserPipState.getInstance().showExpanded();
-          try {
-            BrowserManager.getInstance().ensureControllerAttached(3000).then(() => {
-              BrowserManager.getInstance().controller.loadUrl(url);
-            });
-          } catch (e) {
-            hilog.warn(0x0001, 'Index', 'loadUrl error: %{public}s', JSON.stringify(e));
-          }
         },
         onOpenDebugGuide: () => {
           this.runDeferredInit();
@@ -2127,6 +2138,14 @@ struct Index {
         dshReady: this.isDshReady,
         onClose: () => {
           this.isAboutOpen = false;
+        }
+      })
+
+      // 8. WeChat Official Account Feedback Modal (replaces external DSH feedback URL)
+      WechatFeedbackDialog({
+        isOpen: this.isFeedbackDialogOpen,
+        onClose: () => {
+          this.isFeedbackDialogOpen = false;
         }
       })
 

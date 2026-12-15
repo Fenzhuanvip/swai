@@ -375,6 +375,11 @@ async function runTests() {
     assert.ok(promptSections[0].text().includes('hmos_service'));
     assert.ok(promptSections[0].text().includes('hmos-calendar'));
     assert.ok(promptSections[0].text().includes('hmos-files'));
+    assert.ok(promptSections[0].text().includes('torch'));
+    assert.ok(promptSections[0].text().includes('device'));
+    assert.ok(promptSections[0].text().includes('location'));
+    assert.ok(promptSections[0].text().includes('notify'));
+    assert.ok(!promptSections[0].text().includes('hmos-reminder'));
     assert.ok(promptSections[0].text().includes('remote_bash({ action: "list" })'));
 
     // Verify ui schema updates
@@ -574,6 +579,77 @@ async function runTests() {
     assert.equal(lastFilesReq.args.action, 'write_text');
     assert.equal(lastFilesReq.args.path, 'notes/summary.md');
     assert.equal(lastFilesReq.args.content, '# 公共目录测试');
+
+    const torchOnRes = await hmosServiceTool.execute({
+      service: 'torch',
+      action: 'on'
+    }, {});
+    assert.equal(torchOnRes.text, 'mock-ok:torch');
+    const lastTorchReq = receivedExecute[receivedExecute.length - 1];
+    assert.equal(lastTorchReq.tool, 'torch');
+    assert.equal(lastTorchReq.args.action, 'on');
+
+    const torchSetRes = await hmosServiceTool.execute({
+      service: 'torch',
+      action: 'set',
+      params: { mode: 'off' }
+    }, {});
+    assert.equal(torchSetRes.text, 'mock-ok:torch');
+    const lastTorchSetReq = receivedExecute[receivedExecute.length - 1];
+    assert.equal(lastTorchSetReq.tool, 'torch');
+    assert.equal(lastTorchSetReq.args.action, 'set');
+    assert.equal(lastTorchSetReq.args.mode, 'off');
+
+    const deviceClipRes = await hmosServiceTool.execute({
+      service: 'device',
+      action: 'clipboard_set',
+      params: { text: 'copied by dsh' }
+    }, {});
+    assert.equal(deviceClipRes.text, 'mock-ok:device');
+    const lastDeviceReq = receivedExecute[receivedExecute.length - 1];
+    assert.equal(lastDeviceReq.tool, 'device');
+    assert.equal(lastDeviceReq.args.action, 'clipboard_set');
+    assert.equal(lastDeviceReq.args.text, 'copied by dsh');
+
+    const locCurRes = await hmosServiceTool.execute({
+      service: 'location',
+      action: 'current',
+      params: { priority: 'fast', include_address: true }
+    }, {});
+    assert.equal(locCurRes.text, 'mock-ok:location');
+    const lastLocReq = receivedExecute[receivedExecute.length - 1];
+    assert.equal(lastLocReq.tool, 'location');
+    assert.equal(lastLocReq.args.action, 'current');
+    assert.equal(lastLocReq.args.priority, 'fast');
+
+    // Verify removed reminder service is rejected cleanly
+    const removedRemRes = await hmosServiceTool.execute({
+      service: 'reminder',
+      action: 'add_timer',
+      params: { minutes: 10 }
+    }, {});
+    assert.ok(removedRemRes.text.startsWith('Error: Unsupported hmos_service'), removedRemRes.text);
+
+    // Verify notify service dispatch
+    const notifySendRes = await hmosServiceTool.execute({
+      service: 'notify',
+      action: 'send',
+      params: { title: '完成', text: '报告已生成' }
+    }, {});
+    assert.equal(notifySendRes.text, 'mock-ok:notify');
+    const lastNotifyReq = receivedExecute[receivedExecute.length - 1];
+    assert.equal(lastNotifyReq.tool, 'notify');
+    assert.equal(lastNotifyReq.args.action, 'send');
+    assert.equal(lastNotifyReq.args.title, '完成');
+    assert.equal(lastNotifyReq.args.text, '报告已生成');
+
+    // Verify hmos_service built-in action="help" returns schema docs without crossing bridge
+    const beforeHelpCount = receivedExecute.length;
+    const notifyHelpRes = await hmosServiceTool.execute({ service: 'notify', action: 'help' }, {});
+    assert.equal(receivedExecute.length, beforeHelpCount, 'action="help" should resolve locally without bridge IPC');
+    const notifyHelpDoc = JSON.parse(notifyHelpRes.text);
+    assert.equal(notifyHelpDoc.service, 'notify');
+    assert.ok(notifyHelpDoc.actions.send && notifyHelpDoc.actions.list && notifyHelpDoc.actions.cancel_all);
 
     // 2. Patch auth token in staging to simulate SWAI_AUTH_BYPASS & verify real `dsh web` boot
     const authPath = path.join(staging, 'node_modules/@deepseek-ai/dsh-host-authentication-token/lib/index.js');

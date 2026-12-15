@@ -32,6 +32,8 @@ export class BrowserManager {
   public isControllerAttached: boolean = false;
 
   private isInitialized: boolean = false;
+  private isViewMounted: boolean = false;
+  private pendingUrl: string = '';
   private protectedDshPort: number = 0;
   private controllerAttachedResolvers: Array<() => void> = [];
   private showOverlayListeners: Array<() => void> = [];
@@ -79,6 +81,57 @@ export class BrowserManager {
       }
     }
     this.controllerAttachedResolvers = [];
+  }
+
+  public notifyViewDisappear(): void {
+    this.isViewMounted = false;
+    this.isControllerAttached = false;
+  }
+
+  /**
+   * Navigates the in-app ArkWeb browser to `url`, safely handling cold-start before
+   * BrowserView has mounted or bound its WebviewController (avoids first-open about:blank race).
+   */
+  public navigateToUrl(url: string): void {
+    if (!url || url.length === 0 || url === 'about:blank') {
+      return;
+    }
+    this.init(this.cdpPort);
+    this.currentUrl = url;
+    if (this.isControllerAttached) {
+      this.pendingUrl = '';
+      try {
+        this.controller.loadUrl(url);
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'navigateToUrl loadUrl error: %{public}s', JSON.stringify(err));
+        this.pendingUrl = url;
+      }
+    } else {
+      this.pendingUrl = url;
+    }
+  }
+
+  /**
+   * Called once in BrowserView.aboutToAppear() to pick the initial Web({ src }) URL.
+   */
+  public consumeInitialSrc(): string {
+    this.isViewMounted = true;
+    if (this.pendingUrl.length > 0) {
+      const target = this.pendingUrl;
+      this.pendingUrl = '';
+      this.currentUrl = target;
+      return target;
+    }
+    return this.currentUrl || 'about:blank';
+  }
+
+  /**
+   * Called in BrowserView.onControllerAttached() to flush any URL requested while Web was mounting.
+   */
+  public consumePendingUrl(): string {
+    const target = this.pendingUrl;
+    this.pendingUrl = '';
+    return target;
   }
 
   public async ensureControllerAttached(timeoutMs: number = 6000): Promise<boolean> {
