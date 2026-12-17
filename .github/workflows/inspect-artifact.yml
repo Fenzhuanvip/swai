@@ -1,0 +1,29 @@
+name: Inspect artifact zip
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact zip via API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/17129916010/zip" -o art.zip
+          ls -la art.zip; file art.zip
+          python3 - <<'PY'
+          import zipfile
+          z = zipfile.ZipFile('art.zip')
+          for i in z.infolist():
+              print('name', i.filename, 'size', i.file_size, 'csize', i.compress_size, 'method', i.compress_type, 'flag', hex(i.flag_bits), 'extra', i.extra[:40])
+          print('testzip:', z.testzip())
+          PY
+          unzip -t art.zip | tail -3 || true
+          mkdir -p out && unzip -o art.zip -d out >/dev/null
+          ls -la out out/* || true
+          find out -name '*.hap' -exec unzip -t {} \; | tail -3 || true
