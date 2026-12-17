@@ -50,13 +50,13 @@ echo "[graft] copied $nso .so into entry/libs/arm64-v8a"
 
 # rawfile runtime: 把 HAP 里的 rawfile 目录全部并入 swai 的 rawfile (取第一个找到的)
 RF="$(find /tmp/pho_unzip -type d -name rawfile | head -1 || true)"
-if [ -n "$RF" ]; then
-  mkdir -p entry/src/main/resources/rawfile
-  cp -a "$RF/." entry/src/main/resources/rawfile/
-  echo "[graft] merged rawfile from $RF: $(du -sh entry/src/main/resources/rawfile | cut -f1)"
-  ls entry/src/main/resources/rawfile | head -20
+if [ -n "$RF" ] && [ -d "$RF/tools" ]; then
+  mkdir -p entry/src/main/resources/rawfile/tools
+  cp -a "$RF/tools/." entry/src/main/resources/rawfile/tools/
+  echo "[graft] merged rawfile tools from $RF: $(du -sh entry/src/main/resources/rawfile/tools | cut -f1)"
+  ls entry/src/main/resources/rawfile/tools | head -20
 else
-  echo "[graft] ⚠️ no rawfile dir in HAP"; find /tmp/pho_unzip -maxdepth 3 -type d | head -30
+  echo "[graft] ⚠️ no rawfile/tools dir in HAP"; find /tmp/pho_unzip -maxdepth 3 -type d | head -30
 fi
 
 # 3) HAR dependency (idempotent)
@@ -64,13 +64,13 @@ python3 - <<'PY'
 import json
 p = 'entry/oh-package.json5'
 s = open(p, encoding='utf-8').read()
-dep = '"libiec_server": "file:../pocket/native/iec/platform/ohos/har"'
-if 'libiec_server' not in s:
+dep = '"iec": "file:../pocket/native/iec/platform/ohos/har"'
+if "'iec'" not in s and 'libiec_server' not in s:
     s = s.replace('"dependencies": {', '"dependencies": {\n    ' + dep + ',', 1)
     open(p, 'w', encoding='utf-8').write(s)
-    print('[graft] added libiec_server dep to entry/oh-package.json5')
+    print('[graft] added iec HAR dep to entry/oh-package.json5')
 else:
-    print('[graft] libiec_server dep already present')
+    print('[graft] iec HAR dep already present')
 PY
 
 echo "[graft] done"
