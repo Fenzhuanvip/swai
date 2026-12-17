@@ -7,7 +7,7 @@
 # 在 GitHub Actions 里跑（runner 拉 GitHub 资源稳定）。
 set -euo pipefail
 
-PHO_TAG="${PHO_TAG:-v0.2.2.1}"
+PHO_TAG="${PHO_TAG:-v0.2.2.2}"
 PHO_REPO="https://github.com/snoworwind/pocket-harness-ohos.git"
 PHO_DIR="${PHO_DIR:-/tmp/pho}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
