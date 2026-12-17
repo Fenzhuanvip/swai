@@ -43,14 +43,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sdk" && cd "$RUNNER_TEMP/sdk"
           base="https://github.com/ErBWs/ohos-sdk/releases/download/${SDK_TAG}"
           for suf in aa ab; do
-            curl -fL --retry 4 --retry-all-errors -o "ohos-sdk.tar.gz.$suf" "$base/ohos-sdk-linux-amd64.tar.gz.$suf"
+            curl -fL --retry 4 --retry-all-errors -o "ohos-sdk-linux-amd64.tar.gz.$suf" "$base/ohos-sdk-linux-amd64.tar.gz.$suf"
           done
-          curl -fL --retry 4 -o ohos-sdk.tar.gz.sha256 "$base/ohos-sdk-linux-amd64.tar.gz.sha256"
-          cat ohos-sdk.tar.gz.aa ohos-sdk.tar.gz.ab > ohos-sdk.tar.gz
-          sha256sum -c ohos-sdk.tar.gz.sha256
-          rm -f ohos-sdk.tar.gz.aa ohos-sdk.tar.gz.ab
-          tar -xzf ohos-sdk.tar.gz
-          rm -f ohos-sdk.tar.gz
+          curl -fL --retry 4 -o ohos-sdk-linux-amd64.tar.gz.sha256 "$base/ohos-sdk-linux-amd64.tar.gz.sha256"
+          cat ohos-sdk-linux-amd64.tar.gz.aa ohos-sdk-linux-amd64.tar.gz.ab > ohos-sdk-linux-amd64.tar.gz
+          sha256sum -c ohos-sdk-linux-amd64.tar.gz.sha256
+          rm -f ohos-sdk-linux-amd64.tar.gz.aa ohos-sdk-linux-amd64.tar.gz.ab
+          tar -xzf ohos-sdk-linux-amd64.tar.gz
+          rm -f ohos-sdk-linux-amd64.tar.gz
           ls -la "$RUNNER_TEMP/sdk" | head
           test -d command-line-tools
           echo "$RUNNER_TEMP/sdk/command-line-tools/tool/node/bin" >> "$GITHUB_PATH"
