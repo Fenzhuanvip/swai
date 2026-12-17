@@ -11,25 +11,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
-          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/releases/assets/$(curl -s -H 'Authorization: Bearer '$GH_TOKEN             'https://api.github.com/repos/${{ github.repository }}/releases?per_page=3' | python3 -c 'import json,sys; rs=json.load(sys.stdin); print([a["id"] for r in rs for a in r["assets"]][0])')" -o hap.zip
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/assets/896309588" -o hap.zip
           ls -la hap.zip; file hap.zip
           python3 - <<'PY'
-          import zipfile, collections
-          z = zipfile.ZipFile('hap.zip')
-          infos = z.infolist()
-          print('entries', len(infos))
-          print('methods', collections.Counter(i.compress_type for i in infos))
-          print('flags', collections.Counter(hex(i.flag_bits) for i in infos))
-          names = [i.filename for i in infos]
-          print('dup names', [n for n,c in collections.Counter(names).items() if c>1][:5])
-          print('zip64', sum(1 for i in infos if b'\x01\x00' in i.extra or i.file_size>=2**32))
-          weird = [n for n in names if n.startswith('/') or '..' in n or '\\' in n or ' ' in n][:10]
-          print('weird names', weird, len([n for n in names if n.startswith('/') or '..' in n or '\\' in n or ' ' in n]))
-          print('non-ascii', [n for n in names if any(ord(ch)>127 for ch in n)][:5])
-          print('max name', max(names, key=len), len(max(names, key=len)))
-          print('testzip', z.testzip())
-          big = sorted(infos, key=lambda i:-i.file_size)[:5]
-          print('big', [(i.filename, i.file_size) for i in big])
-          PY
+import zipfile, collections
+z = zipfile.ZipFile('hap.zip')
+infos = z.infolist()
+print('entries', len(infos))
+print('methods', collections.Counter(i.compress_type for i in infos))
+print('flags', collections.Counter(hex(i.flag_bits) for i in infos))
+names = [i.filename for i in infos]
+print('dup', [n for n,c in collections.Counter(names).items() if c>1][:5])
+print('zip64', sum(1 for i in infos if b'\x01\x00' in i.extra))
+print('zip64 sizes', sum(1 for i in infos if i.file_size>=2**32))
+bad = [n for n in names if n.startswith('/') or '..' in n or '\\' in n or ' ' in n]
+print('bad names', len(bad), bad[:8])
+print('nonascii', [n for n in names if any(ord(c)>127 for c in n)][:5])
+print('longest', max(len(n) for n in names))
+print('testzip', z.testzip())
+print('big', [(i.filename,i.file_size) for i in sorted(infos,key=lambda i:-i.file_size)[:6]])
+print('methods!=0/8', [(i.filename,i.compress_type) for i in infos if i.compress_type not in (0,8)][:10])
+PY
+          (7z t hap.zip 2>&1 | tail -8) || true
           unzip -t hap.zip | tail -1
