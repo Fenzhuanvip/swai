@@ -47,6 +47,9 @@ while IFS= read -r f; do
   # 这三个由 HAR(libiec_server) 从源码编出，不能再拷一份（会报 Duplicated files in module entry）
   case "$base" in
     libiec_server.so|libdsh_terminal.so|libncploader.so) continue ;;
+    # swai 自己的 libnode.so 由 tools/fetch_deps.mjs 下载（deps.json 校验 sha256），
+    # pocket 工具链的 node 库改名为 libpocket_node.so，避免同名覆盖
+    libnode.so) base="libpocket_node.so" ;;
   esac
   cp -v "$f" "entry/libs/arm64-v8a/$base" >/dev/null
   nso=$((nso+1))
@@ -60,6 +63,16 @@ if [ -n "$RF" ] && [ -d "$RF/tools" ]; then
   cp -a "$RF/tools/." entry/src/main/resources/rawfile/tools/
   echo "[graft] merged rawfile tools from $RF: $(du -sh entry/src/main/resources/rawfile/tools | cut -f1)"
   ls entry/src/main/resources/rawfile/tools | head -20
+  # 清单里的 libnode.so 指向改名的 libpocket_node.so
+  python3 - <<'PYM'
+p = 'entry/src/main/resources/rawfile/tools/runtime-manifest.json'
+s = open(p, encoding='utf-8').read()
+n = s.count('"libnode.so"')
+if n:
+    s = s.replace('"libnode.so"', '"libpocket_node.so"')
+    open(p, 'w', encoding='utf-8').write(s)
+print('[graft] patched runtime-manifest.json libnode.so -> libpocket_node.so:', n)
+PYM
 else
   echo "[graft] ⚠️ no rawfile/tools dir in HAP"; find /tmp/pho_unzip -maxdepth 3 -type d | head -30
 fi
