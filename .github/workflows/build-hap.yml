@@ -1,0 +1,105 @@
+name: Build swai HAP
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk_tag:
+        description: 'ErBWs/ohos-sdk release tag (HarmonyOS command-line-tools)'
+        required: false
+        default: '6.1.1.280'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-swai-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare runtime deps (libnode.so + dsh-runtime.zip, README step 1)
+        run: |
+          set -eu
+          node -v
+          node tools/fetch_deps.mjs
+
+      - name: Setup HarmonyOS command-line-tools
+        env:
+          SDK_TAG: ${{ inputs.sdk_tag || '6.1.1.280' }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/sdk" && cd "$RUNNER_TEMP/sdk"
+          base="https://github.com/ErBWs/ohos-sdk/releases/download/${SDK_TAG}"
+          for suf in aa ab; do
+            curl -fL --retry 4 --retry-all-errors -o "ohos-sdk-linux-amd64.tar.gz.$suf" "$base/ohos-sdk-linux-amd64.tar.gz.$suf"
+          done
+          curl -fL --retry 4 -o ohos-sdk-linux-amd64.tar.gz.sha256 "$base/ohos-sdk-linux-amd64.tar.gz.sha256"
+          cat ohos-sdk-linux-amd64.tar.gz.aa ohos-sdk-linux-amd64.tar.gz.ab > ohos-sdk-linux-amd64.tar.gz
+          sha256sum -c ohos-sdk-linux-amd64.tar.gz.sha256
+          rm -f ohos-sdk-linux-amd64.tar.gz.aa ohos-sdk-linux-amd64.tar.gz.ab
+          tar -xzf ohos-sdk-linux-amd64.tar.gz
+          rm -f ohos-sdk-linux-amd64.tar.gz
+          test -d command-line-tools
+          echo "$RUNNER_TEMP/sdk/command-line-tools/tool/node/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/sdk/command-line-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Install HarmonyOS deps
+        run: |
+          set -eu
+          node -v || true
+          ohpm -v
+          ohpm config set registry https://ohpm.openharmony.cn/ohpm/ || true
+          ohpm config set strict_ssl false || true
+          ohpm install --all
+
+      - name: Assemble unsigned HAP
+        run: |
+          set -eu
+          hvigorw --version
+          hvigorw assembleHap --mode module -p product=default -p module=entry@default --no-daemon --stacktrace
+
+      - name: Collect HAP
+        run: |
+          set -eu
+          mkdir -p dist
+          find . -type f -name '*.hap' -path '*/outputs/*' \
+            -not -path './oh_modules/*' -not -path './node_modules/*' \
+            -not -path './.ohos-tools/*' -exec cp -v {} dist/ \;
+          ls -la dist/
+          ls dist/*.hap >/dev/null
+
+      - name: Verify HAP integrity
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import zipfile, glob, os
+          for f in sorted(glob.glob('dist/*.hap')):
+              size = os.path.getsize(f)
+              print(f, size, 'bytes')
+              z = zipfile.ZipFile(f)
+              infos = z.infolist()
+              print('entries:', len(infos))
+              bad = z.testzip()
+              print('testzip:', 'OK' if bad is None else ('BAD: ' + str(bad)))
+              big = sorted(infos, key=lambda i: -i.file_size)[:5]
+              for i in big:
+                  print('  big:', i.filename, round(i.file_size/1e6,1), 'MB')
+              links = [i.filename for i in infos if (i.external_attr >> 16) & 0o170000 == 0o120000]
+              print('symlinks:', len(links), links[:10])
+              assert bad is None, 'HAP zip corrupt: ' + str(bad)
+          PY
+          unzip -t dist/*.hap | tail -2
+
+      - name: Upload HAP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: swai-hap
+          path: dist/*.hap
+          retention-days: 14
