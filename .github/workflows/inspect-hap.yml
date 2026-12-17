@@ -1,0 +1,35 @@
+name: Inspect hap zip
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/assets/$(curl -s -H 'Authorization: Bearer '$GH_TOKEN             'https://api.github.com/repos/${{ github.repository }}/releases?per_page=3' | python3 -c 'import json,sys; rs=json.load(sys.stdin); print([a["id"] for r in rs for a in r["assets"]][0])')" -o hap.zip
+          ls -la hap.zip; file hap.zip
+          python3 - <<'PY'
+          import zipfile, collections
+          z = zipfile.ZipFile('hap.zip')
+          infos = z.infolist()
+          print('entries', len(infos))
+          print('methods', collections.Counter(i.compress_type for i in infos))
+          print('flags', collections.Counter(hex(i.flag_bits) for i in infos))
+          names = [i.filename for i in infos]
+          print('dup names', [n for n,c in collections.Counter(names).items() if c>1][:5])
+          print('zip64', sum(1 for i in infos if b'\x01\x00' in i.extra or i.file_size>=2**32))
+          weird = [n for n in names if n.startswith('/') or '..' in n or '\\' in n or ' ' in n][:10]
+          print('weird names', weird, len([n for n in names if n.startswith('/') or '..' in n or '\\' in n or ' ' in n]))
+          print('non-ascii', [n for n in names if any(ord(ch)>127 for ch in n)][:5])
+          print('max name', max(names, key=len), len(max(names, key=len)))
+          print('testzip', z.testzip())
+          big = sorted(infos, key=lambda i:-i.file_size)[:5]
+          print('big', [(i.filename, i.file_size) for i in big])
+          PY
+          unzip -t hap.zip | tail -1
