@@ -110,13 +110,3 @@ jobs:
           name: swai-hap
           path: dist/*.hap
           retention-days: 14
-
-      - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          tag="swai-toolchain-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
-          gh release create "$tag" dist/*.hap --title "swai + pocket toolchain ${GITHUB_SHA::7}" \
-            --notes "自动构建：${GITHUB_SHA}（未签名 HAP，需自行签名安装）" --target "$GITHUB_SHA"
-          echo "release: $tag" 
