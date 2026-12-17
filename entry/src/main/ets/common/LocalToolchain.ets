@@ -135,22 +135,39 @@ export class LocalToolchain {
     ensureDir(this.root + '/home');
     ensureDir(this.root + '/tmp');
     ensureDir(this.root + '/certs');
+    ensureDir(this.root + '/engine');
+    ensureDir(this.root + '/vim');
     ensureDir(this.root + '/git-templates/hooks');
     ensureDir(this.root + '/git-templates/info');
     ensureDir(this.root + '/git-templates/branches');
 
-    if (!checkRawfileVersionMarker(manifest.version)) {
-      const archives: string[] = ['tools/python-stdlib.tar', 'tools/npm.tar.gz', 'tools/vim-runtime.tar.gz'];
+    const engineEntry = this.root + '/engine/node_modules/@deepseek-ai/dsh/lib/bin.js';
+    let installedOk = false;
+    try {
+      installedOk = checkRawfileVersionMarker(manifest.version) && fs.accessSync(engineEntry);
+    } catch (e) {
+      installedOk = false;
+    }
+    if (!installedOk) {
+      // 与 pocket-harness NativeRuntime 一致：四个归档按各自目标目录解包
+      const archives: string[] = ['tools/official-engine.tar.gz', 'tools/npm.tar.gz', 'tools/python-stdlib.tar', 'tools/vim-runtime.tar.gz'];
+      const dests: string[] = [this.root + '/engine', this.root, this.root, this.root + '/vim'];
       let i = 0;
       while (i < archives.length) {
         try {
-          await unpackResource(archives[i], this.root);
+          await unpackResource(archives[i], dests[i]);
         } catch (e) {
-          // 某个归档不存在/解包失败不阻断（其它工具仍可用）
+          // 单个归档失败不阻断其它工具；engine 未落盘则不写标记，下次重试
         }
         i++;
       }
-      writeRawfileVersionMarker(manifest.version);
+      try {
+        if (fs.accessSync(engineEntry)) {
+          writeRawfileVersionMarker(manifest.version);
+        }
+      } catch (e) {
+        // ignore
+      }
     }
 
     const launcherSig = manifest.version + '\n' + this.libraries + '\n';
