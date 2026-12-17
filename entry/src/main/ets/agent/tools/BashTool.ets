@@ -4,7 +4,6 @@
  */
 import { BridgeController } from '../../common/BridgeController';
 import { runPythonNative } from '../../common/NativeBridge';
-import { LocalToolchain } from '../../common/LocalToolchain';
 import { ToolDefinition, ToolFunctionDefinition, ToolParameters, ToolProperty, ToolResult } from '../types';
 import { SecurityGuardrail } from '../security/SecurityGuardrail';
 import { AgentWorkspace } from './AgentWorkspace';
@@ -109,14 +108,6 @@ export class BashTool {
     return seconds;
   }
 
-  /** 设备系统命令(aa/bm/uitest/hilog/param/...) 走 HDC 桥；其余 POSIX 命令优先本地完整工具链。 */
-  private static preferLocalToolchain(command: string): boolean {
-    const t = command.trim();
-    const hdcTools: string[] = ['aa', 'bm', 'uitest', 'hidumper', 'hilog', 'param', 'power-shell', 'hdc', 'snapshot_display'];
-    const first = t.split(/\s+/)[0];
-    return !hdcTools.includes(first);
-  }
-
   static async execute(toolCallId: string, args: Record<string, Object>): Promise<ToolResult> {
     const command = (args['command'] as string) ?? '';
     if (!command || command.trim().length === 0) {
@@ -188,34 +179,6 @@ export class BashTool {
     }
 
     try {
-      // 1) 本地完整工具链（bash/git/python3/curl/jq/ripgrep/toybox…）：失败则回落 HDC 桥
-      if (BashTool.preferLocalToolchain(effectiveCommand)) {
-        try {
-          const local = await LocalToolchain.get().exec(effectiveCommand, timeoutSeconds);
-          const localOut = BashTool.normalizeShellOutput(local.output);
-          const localErr = BashTool.normalizeShellOutput(local.error);
-          if (local.ok) {
-            return {
-              toolCallId: toolCallId,
-              toolName: 'bash',
-              output: localOut,
-              isError: false
-            };
-          }
-          if (localOut.length > 0 || localErr.length > 0) {
-            return {
-              toolCallId: toolCallId,
-              toolName: 'bash',
-              output: localOut,
-              error: localErr.length > 0 ? localErr : `Exit code: ${local.exitCode}`,
-              isError: true
-            };
-          }
-        } catch (e) {
-          // 本地工具链未就绪/不可用 → 回落 HDC 桥
-        }
-      }
-      // 2) HDC 桥（uid 2000 shell / 设备系统命令）
       const result = await BridgeController.getInstance().exec(effectiveCommand, '', timeoutSeconds);
       const normalizedOutput = BashTool.normalizeShellOutput(result.output);
       const normalizedError = BashTool.normalizeShellOutput(result.error);
