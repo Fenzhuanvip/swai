@@ -35,7 +35,7 @@ jobs:
 
       - name: Probe HarmonyOS toolchain
         run: |
-          docker run --rm ghcr.io/fenzhuanvip/harmonyos-sandbox:latest /bin/bash -c 'echo PATH=$PATH; ls / ; ls /opt 2>/dev/null; find / -maxdepth 5 \( -name ohpm -o -name hvigorw \) -type f 2>/dev/null | head -20'
+          docker run --rm ghcr.io/fenzhuanvip/harmonyos-sandbox:latest /bin/bash -c 'ls -la /opt /workspace /usr/local 2>/dev/null | head -60; echo ---; ls /root 2>/dev/null | head; echo ---; find / -maxdepth 4 \( -iname "*ohpm*" -o -iname "*hvigor*" -o -iname "*command-line*" -o -iname "node" \) 2>/dev/null | head -30; echo ---; cat /etc/profile 2>/dev/null | tail -20'
 
       - name: Install HarmonyOS deps
         run: |
