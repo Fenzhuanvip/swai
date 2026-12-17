@@ -82,9 +82,41 @@ jobs:
           ls -la dist/
           ls dist/*.hap >/dev/null
 
+      - name: Verify HAP integrity
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import zipfile, glob, os
+          for f in sorted(glob.glob('dist/*.hap')):
+              size = os.path.getsize(f)
+              print(f, size, 'bytes')
+              z = zipfile.ZipFile(f)
+              infos = z.infolist()
+              print('entries:', len(infos))
+              bad = z.testzip()
+              print('testzip:', 'OK' if bad is None else ('BAD: ' + str(bad)))
+              big = sorted(infos, key=lambda i: -i.file_size)[:5]
+              for i in big:
+                  print('  big:', i.filename, round(i.file_size/1e6,1), 'MB')
+              links = [i.filename for i in infos if (i.external_attr >> 16) & 0o170000 == 0o120000]
+              print('symlinks:', len(links), links[:10])
+              assert bad is None, 'HAP zip corrupt: ' + str(bad)
+          PY
+          unzip -t dist/*.hap | tail -2
+
       - name: Upload HAP artifact
         uses: actions/upload-artifact@v4
         with:
           name: swai-hap
           path: dist/*.hap
           retention-days: 14
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          tag="swai-toolchain-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
+          gh release create "$tag" dist/*.hap --title "swai + pocket toolchain ${GITHUB_SHA::7}" \
+            --notes "自动构建：${GITHUB_SHA}（未签名 HAP，需自行签名安装）" --target "$GITHUB_SHA"
+          echo "release: $tag" 
