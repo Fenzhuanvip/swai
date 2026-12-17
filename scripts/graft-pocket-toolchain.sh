@@ -64,6 +64,20 @@ else
   echo "[graft] ⚠️ no rawfile/tools dir in HAP"; find /tmp/pho_unzip -maxdepth 3 -type d | head -30
 fi
 
+# rawfile/harmony: node 预加载补丁(fetch-polyfill.cjs / runtime-preload.cjs)、openssl.cnf、extra-ca.pem
+# 这些被 LocalToolchain 落盘到运行时目录，NODE_OPTIONS / OPENSSL_CONF 依赖它们
+if [ -n "$RF" ] && [ -d "$RF/harmony" ]; then
+  mkdir -p entry/src/main/resources/rawfile/harmony
+  cp -a "$RF/harmony/." entry/src/main/resources/rawfile/harmony/
+  echo "[graft] merged rawfile/harmony: $(ls entry/src/main/resources/rawfile/harmony | tr '\n' ' ')"
+fi
+# rawfile/agents: 内置 AGENTS.md 与技能（不覆盖 swai 已有的同名文件）
+if [ -n "$RF" ] && [ -d "$RF/agents" ]; then
+  mkdir -p entry/src/main/resources/rawfile/agents
+  cp -an "$RF/agents/." entry/src/main/resources/rawfile/agents/ 2>/dev/null || true
+  echo "[graft] merged rawfile/agents (no-clobber)"
+fi
+
 # 3) HAR dependency (idempotent)
 python3 - <<'PY'
 import json
