@@ -1,0 +1,19 @@
+name: Diff hap zip structure
+on: workflow_dispatch
+permissions:
+  actions: read
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/17136307746/zip" -o /tmp/art.zip
+          cd /tmp && unzip -q -o art.zip && mv entry-default-unsigned.hap ours.hap
+          curl -sL -o /tmp/pho.hap "https://github.com/snoworwind/pocket-harness-ohos/releases/download/v0.2.2.1/PocketHarness-0.2.2.1-arm64-unsigned.hap"
+          echo "CmltcG9ydCB6aXBmaWxlLCBjb2xsZWN0aW9ucwpkZWYgZHVtcChwYXRoLCBsYWJlbCk6CiAgICB6ID0gemlwZmlsZS5aaXBGaWxlKHBhdGgpOyBpbmZvcz16LmluZm9saXN0KCkKICAgIHByaW50KCc9PScsIGxhYmVsLCAnc2l6ZScsIF9faW1wb3J0X18oJ29zJykucGF0aC5nZXRzaXplKHBhdGgpLCAnZW50cmllcycsIGxlbihpbmZvcykpCiAgICBwcmludCgnIG1ldGhvZHMnLCBjb2xsZWN0aW9ucy5Db3VudGVyKGkuY29tcHJlc3NfdHlwZSBmb3IgaSBpbiBpbmZvcykpCiAgICBwcmludCgnIGZsYWdzJywgY29sbGVjdGlvbnMuQ291bnRlcihoZXgoaS5mbGFnX2JpdHMpIGZvciBpIGluIGluZm9zKSkKICAgIHByaW50KCcgZXh0cmEga2luZHMnLCBjb2xsZWN0aW9ucy5Db3VudGVyKGkuZXh0cmFbOjRdLmhleCgpIGZvciBpIGluIGluZm9zKS5tb3N0X2NvbW1vbig1KSkKICAgIHByaW50KCcgemlwNjQnLCBzdW0oMSBmb3IgaSBpbiBpbmZvcyBpZiBiJ1x4MDFceDAwJyBpbiBpLmV4dHJhKSwgJ2JpZzRnJywgc3VtKDEgZm9yIGkgaW4gaW5mb3MgaWYgaS5maWxlX3NpemU+PTIqKjMyKSkKICAgIHByaW50KCcgZmlyc3Q1JywgWyhpLmZpbGVuYW1lLCBpLmNvbXByZXNzX3R5cGUsIGhleChpLmZsYWdfYml0cyksIGkuZXh0cmEuaGV4KClbOjQwXSkgZm9yIGkgaW4gaW5mb3NbOjVdXSkKICAgIHByaW50KCcgdG9wJywgc29ydGVkKHNldChpLmZpbGVuYW1lLnNwbGl0KCcvJylbMF0gZm9yIGkgaW4gaW5mb3MpKSkKICAgIHByaW50KCcgdGVzdHppcCcsIHoudGVzdHppcCgpKQogICAgcHJpbnQoJyBoYXMgbW9kdWxlLmpzb24nLCBhbnkoaS5maWxlbmFtZT09J21vZHVsZS5qc29uJyBmb3IgaSBpbiBpbmZvcykpCmR1bXAoJy90bXAvb3Vycy5oYXAnLCdPVVJTJykKZHVtcCgnL3RtcC9waG8uaGFwJywnUEhPJykK" | base64 -d > /tmp/i.py
+          python3 /tmp/i.py
+          echo "--- pho unzip -t tail"; unzip -t /tmp/pho.hap | tail -1
+          echo "--- ours unzip -t tail"; unzip -t /tmp/ours.hap | tail -1
