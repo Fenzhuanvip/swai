@@ -1,7 +1,7 @@
 name: Inspect hap zip
 on: workflow_dispatch
 permissions:
-  contents: read
+  actions: read
 jobs:
   inspect:
     runs-on: ubuntu-latest
@@ -11,10 +11,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
-          curl -sL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "https://api.github.com/repos/${{ github.repository }}/releases/assets/896309588" -o /tmp/hap.zip
-          ls -la /tmp/hap.zip
-          file /tmp/hap.zip
-          echo "CmltcG9ydCB6aXBmaWxlLCBjb2xsZWN0aW9ucwp6ID0gemlwZmlsZS5aaXBGaWxlKCcvdG1wL2hhcC56aXAnKQppbmZvcyA9IHouaW5mb2xpc3QoKQpwcmludCgnZW50cmllcycsIGxlbihpbmZvcykpCnByaW50KCdtZXRob2RzJywgY29sbGVjdGlvbnMuQ291bnRlcihpLmNvbXByZXNzX3R5cGUgZm9yIGkgaW4gaW5mb3MpKQpwcmludCgnZmxhZ3MnLCBjb2xsZWN0aW9ucy5Db3VudGVyKGhleChpLmZsYWdfYml0cykgZm9yIGkgaW4gaW5mb3MpKQpuYW1lcyA9IFtpLmZpbGVuYW1lIGZvciBpIGluIGluZm9zXQpwcmludCgnZHVwJywgW24gZm9yIG4sYyBpbiBjb2xsZWN0aW9ucy5Db3VudGVyKG5hbWVzKS5pdGVtcygpIGlmIGM+MV1bOjVdKQpwcmludCgnemlwNjRleHRyYScsIHN1bSgxIGZvciBpIGluIGluZm9zIGlmIGInXHgwMVx4MDAnIGluIGkuZXh0cmEpKQpwcmludCgnYmlnNGcnLCBzdW0oMSBmb3IgaSBpbiBpbmZvcyBpZiBpLmZpbGVfc2l6ZT49MioqMzIpKQpiYWQgPSBbbiBmb3IgbiBpbiBuYW1lcyBpZiBuLnN0YXJ0c3dpdGgoJy8nKSBvciAnLi4nIGluIG4gb3IgJ1xcJyBpbiBuIG9yICcgJyBpbiBuXQpwcmludCgnYmFkIG5hbWVzJywgbGVuKGJhZCksIGJhZFs6OF0pCnByaW50KCdub25hc2NpaScsIFtuIGZvciBuIGluIG5hbWVzIGlmIGFueShvcmQoYyk+MTI3IGZvciBjIGluIG4pXVs6NV0pCnByaW50KCdsb25nZXN0JywgbWF4KGxlbihuKSBmb3IgbiBpbiBuYW1lcykpCnByaW50KCd0ZXN0emlwJywgei50ZXN0emlwKCkpCnByaW50KCdiaWcnLCBbKGkuZmlsZW5hbWUsaS5maWxlX3NpemUpIGZvciBpIGluIHNvcnRlZChpbmZvcyxrZXk9bGFtYmRhIGk6LWkuZmlsZV9zaXplKVs6Nl1dKQpwcmludCgnb2RkIG1ldGhvZHMnLCBbKGkuZmlsZW5hbWUsaS5jb21wcmVzc190eXBlKSBmb3IgaSBpbiBpbmZvcyBpZiBpLmNvbXByZXNzX3R5cGUgbm90IGluICgwLDgpXVs6MTBdKQo=" | base64 -d > /tmp/insp.py
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/17129916010/zip" -o /tmp/art.zip
+          ls -la /tmp/art.zip
+          cd /tmp && unzip -o -q art.zip -d x && ls -la x
+          mv x/entry-default-unsigned.hap /tmp/hap.zip
+          echo "CmltcG9ydCB6aXBmaWxlLCBjb2xsZWN0aW9ucwp6ID0gemlwZmlsZS5aaXBGaWxlKCcvdG1wL2hhcC56aXAnKQppbmZvcyA9IHouaW5mb2xpc3QoKQpwcmludCgnZW50cmllcycsIGxlbihpbmZvcykpCnByaW50KCdtZXRob2RzJywgY29sbGVjdGlvbnMuQ291bnRlcihpLmNvbXByZXNzX3R5cGUgZm9yIGkgaW4gaW5mb3MpKQpwcmludCgnZmxhZ3MnLCBjb2xsZWN0aW9ucy5Db3VudGVyKGhleChpLmZsYWdfYml0cykgZm9yIGkgaW4gaW5mb3MpKQpuYW1lcyA9IFtpLmZpbGVuYW1lIGZvciBpIGluIGluZm9zXQpwcmludCgnZHVwJywgW24gZm9yIG4sYyBpbiBjb2xsZWN0aW9ucy5Db3VudGVyKG5hbWVzKS5pdGVtcygpIGlmIGM+MV1bOjVdKQpwcmludCgnemlwNjRleHRyYScsIHN1bSgxIGZvciBpIGluIGluZm9zIGlmIGInXHgwMVx4MDAnIGluIGkuZXh0cmEpKQpwcmludCgnYmlnNGcnLCBzdW0oMSBmb3IgaSBpbiBpbmZvcyBpZiBpLmZpbGVfc2l6ZT49MioqMzIpKQpiYWQgPSBbbiBmb3IgbiBpbiBuYW1lcyBpZiBuLnN0YXJ0c3dpdGgoJy8nKSBvciAnLi4nIGluIG4gb3IgJ1xcJyBpbiBuIG9yICcgJyBpbiBuXQpwcmludCgnYmFkIG5hbWVzJywgbGVuKGJhZCksIGJhZFs6OF0pCnByaW50KCdub25hc2NpaScsIFtuIGZvciBuIGluIG5hbWVzIGlmIGFueShvcmQoYyk+MTI3IGZvciBjIGluIG4pXVs6NV0pCnByaW50KCdsb25nZXN0JywgbWF4KGxlbihuKSBmb3IgbiBpbiBuYW1lcykpCnByaW50KCd0ZXN0emlwJywgei50ZXN0emlwKCkpCnByaW50KCdiaWcnLCBbKGkuZmlsZW5hbWUsaS5maWxlX3NpemUpIGZvciBpIGluIHNvcnRlZChpbmZvcyxrZXk9bGFtYmRhIGk6LWkuZmlsZV9zaXplKVs6Nl1dKQpwcmludCgnb2RkIG1ldGhvZHMnLCBbKGkuZmlsZW5hbWUsaS5jb21wcmVzc190eXBlKSBmb3IgaSBpbiBpbmZvcyBpZiBpLmNvbXByZXNzX3R5cGUgbm90IGluICgwLDgpXVs6MTBdKQpwcmludCgndG9wLWxldmVsJywgc29ydGVkKHNldChuLnNwbGl0KCcvJylbMF0gZm9yIG4gaW4gbmFtZXMpKSkKcHJpbnQoJ3NhbXBsZScsIG5hbWVzWzoxNV0pCg==" | base64 -d > /tmp/insp.py
           python3 /tmp/insp.py
           (7z t /tmp/hap.zip 2>&1 | tail -8) || true
           unzip -t /tmp/hap.zip | tail -1
