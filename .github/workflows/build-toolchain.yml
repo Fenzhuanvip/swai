@@ -35,6 +35,14 @@ jobs:
           PHO_TAG: ${{ inputs.pho_tag || 'v0.2.2.1' }}
         run: bash scripts/graft-pocket-toolchain.sh
 
+      - name: Prepare swai runtime deps (libnode.so + dsh-runtime.zip, per README step 1)
+        run: |
+          set -eu
+          node -v
+          node tools/fetch_deps.mjs
+          node tools/fetch_deps.mjs --check
+          ls -la entry/libs/arm64-v8a/libnode.so entry/libs/arm64-v8a/libpocket_node.so entry/src/main/resources/rawfile/dsh-runtime.zip
+
       - name: Setup HarmonyOS command-line-tools
         env:
           SDK_TAG: ${{ inputs.sdk_tag || '6.1.1.280' }}
