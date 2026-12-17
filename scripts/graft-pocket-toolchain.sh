@@ -73,4 +73,19 @@ else:
     print('[graft] iec HAR dep already present')
 PY
 
+# 4) 根 build-profile.json5 增加 iec 模块 (HAR 必须作为 module 注册才能被 ohmUrl 解析)
+python3 - <<'PY2'
+import re
+p = 'build-profile.json5'
+s = open(p, encoding='utf-8').read()
+if '"iec"' not in s:
+    idx = s.rindex(']')
+    entry = ',\n    {\n      "name": "iec",\n      "srcPath": "./pocket/native/iec/platform/ohos/har"\n    }\n  '
+    s = s[:idx].rstrip() + entry + s[idx:]
+    open(p, 'w', encoding='utf-8').write(s)
+    print('[graft] registered iec module in build-profile.json5')
+else:
+    print('[graft] iec module already registered')
+PY2
+
 echo "[graft] done"
