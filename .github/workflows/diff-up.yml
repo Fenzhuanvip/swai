@@ -1,0 +1,17 @@
+name: Diff upstream swai hap
+on: workflow_dispatch
+permissions:
+  actions: read
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/17136307746/zip" -o /tmp/art.zip
+          cd /tmp && unzip -q -o art.zip && mv entry-default-unsigned.hap ours.hap
+          curl -sL -o /tmp/up.hap "https://github.com/shuwei-ai/swai/releases/download/v1.0.10/Swai-1.0.10-unsigned.hap"
+          echo "CmltcG9ydCB6aXBmaWxlLCBjb2xsZWN0aW9ucywgb3MKZGVmIGR1bXAocGF0aCxsYWJlbCk6CiAgICB6PXppcGZpbGUuWmlwRmlsZShwYXRoKTsgaW5mb3M9ei5pbmZvbGlzdCgpCiAgICBwcmludCgnPT0nLGxhYmVsLG9zLnBhdGguZ2V0c2l6ZShwYXRoKSwnZW50cmllcycsbGVuKGluZm9zKSkKICAgIHByaW50KCcgbWV0aG9kcycsY29sbGVjdGlvbnMuQ291bnRlcihpLmNvbXByZXNzX3R5cGUgZm9yIGkgaW4gaW5mb3MpKQogICAgcHJpbnQoJyBmbGFncycsY29sbGVjdGlvbnMuQ291bnRlcihoZXgoaS5mbGFnX2JpdHMpIGZvciBpIGluIGluZm9zKSkKICAgIHByaW50KCcgZXh0cmFsZW4nLGNvbGxlY3Rpb25zLkNvdW50ZXIobGVuKGkuZXh0cmEpIGZvciBpIGluIGluZm9zKS5tb3N0X2NvbW1vbig0KSkKICAgIHByaW50KCcgdG9wJyxzb3J0ZWQoc2V0KGkuZmlsZW5hbWUuc3BsaXQoJy8nKVswXSBmb3IgaSBpbiBpbmZvcykpKQogICAgcHJpbnQoJyBmaXJzdDUnLFsoaS5maWxlbmFtZSxpLmNvbXByZXNzX3R5cGUsaGV4KGkuZmxhZ19iaXRzKSxsZW4oaS5leHRyYSkpIGZvciBpIGluIGluZm9zWzo1XV0pCiAgICBwcmludCgnIGxpYnMnLHN1bSgxIGZvciBpIGluIGluZm9zIGlmIGkuZmlsZW5hbWUuc3RhcnRzd2l0aCgnbGlicy8nKSksIGNvbGxlY3Rpb25zLkNvdW50ZXIoaS5jb21wcmVzc190eXBlIGZvciBpIGluIGluZm9zIGlmIGkuZmlsZW5hbWUuc3RhcnRzd2l0aCgnbGlicy8nKSkpCiAgICBwcmludCgnIGhhcyBwa2dDb250ZXh0SW5mbycsYW55KGkuZmlsZW5hbWU9PSdwa2dDb250ZXh0SW5mby5qc29uJyBmb3IgaSBpbiBpbmZvcyksJyBwa2dTZGtJbmZvJyxhbnkoaS5maWxlbmFtZT09J3BrZ1Nka0luZm8uanNvbicgZm9yIGkgaW4gaW5mb3MpKQogICAgcHJpbnQoJyB0ZXN0emlwJyx6LnRlc3R6aXAoKSkKZHVtcCgnL3RtcC9vdXJzLmhhcCcsJ09VUlMnKQpkdW1wKCcvdG1wL3VwLmhhcCcsJ1VQU1RSRUFNLVNXQUknKQo=" | base64 -d > /tmp/i.py
+          python3 /tmp/i.py
