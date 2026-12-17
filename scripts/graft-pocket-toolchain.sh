@@ -50,8 +50,8 @@ while IFS= read -r f; do
   esac
   cp -v "$f" "entry/libs/arm64-v8a/$base" >/dev/null
   nso=$((nso+1))
-done < <(find /tmp/pho_unzip -type f \( -path '*/libs/arm64-v8a/*.so' \) | sort)
-echo "[graft] copied $nso .so into entry/libs/arm64-v8a"
+done < <(find /tmp/pho_unzip -type f -path '*/libs/arm64-v8a/*' | sort)
+echo "[graft] copied $nso files into entry/libs/arm64-v8a"
 
 # rawfile runtime: 把 HAP 里的 rawfile 目录全部并入 swai 的 rawfile (取第一个找到的)
 RF="$(find /tmp/pho_unzip -type d -name rawfile | head -1 || true)"
