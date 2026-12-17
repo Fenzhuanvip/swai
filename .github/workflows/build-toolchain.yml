@@ -1,0 +1,62 @@
+name: Build swai HAP (pocket toolchain)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pho_tag:
+        description: 'pocket-harness-ohos release tag (工具链来源)'
+        required: false
+        default: 'v0.2.2.1'
+        type: string
+
+permissions:
+  contents: write
+  packages: read
+
+concurrency:
+  group: build-swai-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Graft pocket toolchain (sources + prebuilt runtime)
+        env:
+          PHO_TAG: ${{ inputs.pho_tag || 'v0.2.2.1' }}
+        run: bash scripts/graft-pocket-toolchain.sh
+
+      - name: Login GHCR
+        run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Install HarmonyOS deps
+        run: |
+          docker run --rm -v "$PWD":/work -w /work \
+            ghcr.io/fenzhuanvip/harmonyos-sandbox:latest \
+            /bin/bash -lc "ohpm install --all --registry=https://ohpm.openharmony.cn/ohpm/ || ohpm install --all"
+
+      - name: Assemble unsigned release HAP
+        run: |
+          docker run --rm -v "$PWD":/work -w /work \
+            ghcr.io/fenzhuanvip/harmonyos-sandbox:latest \
+            /bin/bash -lc "hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon --stacktrace"
+
+      - name: Collect HAP
+        run: |
+          set -eu
+          mkdir -p dist
+          find . -type f -name '*.hap' -path '*/outputs/*' \
+            -not -path './oh_modules/*' -not -path './node_modules/*' -exec cp -v {} dist/ \;
+          ls -la dist/
+          ls dist/*.hap >/dev/null
+
+      - name: Upload HAP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: swai-hap
+          path: dist/*.hap
+          retention-days: 14
