@@ -1,13 +1,8 @@
-name: Build swai HAP (pocket toolchain)
+name: Build swai HAP
 
 on:
   workflow_dispatch:
     inputs:
-      pho_tag:
-        description: 'pocket-harness-ohos release tag (工具链来源)'
-        required: false
-        default: 'v0.2.2.2'
-        type: string
       sdk_tag:
         description: 'ErBWs/ohos-sdk release tag (HarmonyOS command-line-tools)'
         required: false
@@ -15,8 +10,7 @@ on:
         type: string
 
 permissions:
-  contents: write
-  packages: read
+  contents: read
 
 concurrency:
   group: build-swai-${{ github.ref }}
@@ -25,23 +19,16 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Graft pocket toolchain (sources + prebuilt runtime)
-        env:
-          PHO_TAG: ${{ inputs.pho_tag || 'v0.2.2.2' }}
-        run: bash scripts/graft-pocket-toolchain.sh
-
-      - name: Prepare swai runtime deps (libnode.so + dsh-runtime.zip, per README step 1)
+      - name: Prepare runtime deps (libnode.so + dsh-runtime.zip, README step 1)
         run: |
           set -eu
           node -v
           node tools/fetch_deps.mjs
-          node tools/fetch_deps.mjs --check
-          ls -la entry/libs/arm64-v8a/libnode.so entry/libs/arm64-v8a/libpocket_node.so entry/src/main/resources/rawfile/dsh-runtime.zip
 
       - name: Setup HarmonyOS command-line-tools
         env:
@@ -59,22 +46,9 @@ jobs:
           rm -f ohos-sdk-linux-amd64.tar.gz.aa ohos-sdk-linux-amd64.tar.gz.ab
           tar -xzf ohos-sdk-linux-amd64.tar.gz
           rm -f ohos-sdk-linux-amd64.tar.gz
-          ls -la "$RUNNER_TEMP/sdk" | head
           test -d command-line-tools
           echo "$RUNNER_TEMP/sdk/command-line-tools/tool/node/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/sdk/command-line-tools/bin" >> "$GITHUB_PATH"
-          df -h / | tail -1
-
-      - name: Build libghostty-vt prebuilt (required by pho >= v0.2.2.2 terminal kernel)
-        run: |
-          set -eu
-          SCRIPT="pocket/native/terminal/scripts/build-libghostty-vt-container.sh"
-          if [ ! -f "$SCRIPT" ]; then echo "no libghostty-vt script for this pho tag, skip"; exit 0; fi
-          sudo env PROJECT_DIR="$PWD/pocket" \
-            OUT_DIR="$PWD/pocket/native/terminal/libghostty-vt/prebuilt" \
-            OHOS_SDK="$RUNNER_TEMP/sdk/command-line-tools/sdk/default/openharmony" \
-            WORK_DIR=/tmp/gvt bash "$SCRIPT"
-          ls -la pocket/native/terminal/libghostty-vt/prebuilt/lib/arm64-v8a/
 
       - name: Install HarmonyOS deps
         run: |
@@ -85,11 +59,11 @@ jobs:
           ohpm config set strict_ssl false || true
           ohpm install --all
 
-      - name: Assemble unsigned release HAP
+      - name: Assemble unsigned HAP
         run: |
           set -eu
           hvigorw --version
-          hvigorw assembleHap --mode module -p product=default --no-daemon --stacktrace
+          hvigorw assembleHap --mode module -p product=default -p module=entry@default --no-daemon --stacktrace
 
       - name: Collect HAP
         run: |
@@ -129,15 +103,3 @@ jobs:
           name: swai-hap
           path: dist/*.hap
           retention-days: 14
-
-      - name: Create DRAFT release (private, owner-only, not public)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          tag="hap-draft-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
-          gh release create "$tag" dist/*.hap --draft \
-            --title "HAP draft ${GITHUB_SHA::7}" \
-            --notes "草稿（仅仓库所有者可见，未发布；未签名 HAP）" \
-            --target "$GITHUB_SHA"
-          echo "draft_release=$tag"
