@@ -33,11 +33,15 @@ jobs:
       - name: Login GHCR
         run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
+      - name: Probe HarmonyOS toolchain
+        run: |
+          docker run --rm ghcr.io/fenzhuanvip/harmonyos-sandbox:latest /bin/bash -c 'echo PATH=$PATH; ls / ; ls /opt 2>/dev/null; find / -maxdepth 5 \( -name ohpm -o -name hvigorw \) -type f 2>/dev/null | head -20'
+
       - name: Install HarmonyOS deps
         run: |
           docker run --rm -v "$PWD":/work -w /work \
             ghcr.io/fenzhuanvip/harmonyos-sandbox:latest \
-            /bin/bash -lc "ohpm install --all --registry=https://ohpm.openharmony.cn/ohpm/ || ohpm install --all"
+            /bin/bash -lc "set -e; export PATH=$PATH:/opt/node/bin; command -v ohpm; ohpm install --all"
 
       - name: Assemble unsigned release HAP
         run: |
