@@ -8,6 +8,11 @@ on:
         required: false
         default: 'v0.2.2.1'
         type: string
+      sdk_tag:
+        description: 'ErBWs/ohos-sdk release tag (HarmonyOS command-line-tools)'
+        required: false
+        default: '6.1.1.280'
+        type: string
 
 permissions:
   contents: write
@@ -20,7 +25,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,31 +35,50 @@ jobs:
           PHO_TAG: ${{ inputs.pho_tag || 'v0.2.2.1' }}
         run: bash scripts/graft-pocket-toolchain.sh
 
-      - name: Login GHCR
-        run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-      - name: Probe HarmonyOS toolchain
+      - name: Setup HarmonyOS command-line-tools
+        env:
+          SDK_TAG: ${{ inputs.sdk_tag || '6.1.1.280' }}
         run: |
-          docker run --rm ghcr.io/fenzhuanvip/harmonyos-sandbox:latest /bin/bash -c 'ls -la /opt /workspace /usr/local 2>/dev/null | head -60; echo ---; ls /root 2>/dev/null | head; echo ---; find / -maxdepth 4 \( -iname "*ohpm*" -o -iname "*hvigor*" -o -iname "*command-line*" -o -iname "node" \) 2>/dev/null | head -30; echo ---; cat /etc/profile 2>/dev/null | tail -20'
+          set -eu
+          mkdir -p "$RUNNER_TEMP/sdk" && cd "$RUNNER_TEMP/sdk"
+          base="https://github.com/ErBWs/ohos-sdk/releases/download/${SDK_TAG}"
+          for suf in aa ab; do
+            curl -fL --retry 4 --retry-all-errors -o "ohos-sdk.tar.gz.$suf" "$base/ohos-sdk-linux-amd64.tar.gz.$suf"
+          done
+          curl -fL --retry 4 -o ohos-sdk.tar.gz.sha256 "$base/ohos-sdk-linux-amd64.tar.gz.sha256"
+          cat ohos-sdk.tar.gz.aa ohos-sdk.tar.gz.ab > ohos-sdk.tar.gz
+          sha256sum -c ohos-sdk.tar.gz.sha256
+          rm -f ohos-sdk.tar.gz.aa ohos-sdk.tar.gz.ab
+          tar -xzf ohos-sdk.tar.gz
+          rm -f ohos-sdk.tar.gz
+          ls -la "$RUNNER_TEMP/sdk" | head
+          test -d command-line-tools
+          echo "$RUNNER_TEMP/sdk/command-line-tools/tool/node/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/sdk/command-line-tools/bin" >> "$GITHUB_PATH"
+          df -h / | tail -1
 
       - name: Install HarmonyOS deps
         run: |
-          docker run --rm -v "$PWD":/work -w /work \
-            ghcr.io/fenzhuanvip/harmonyos-sandbox:latest \
-            /bin/bash -lc "set -e; export PATH=$PATH:/opt/node/bin; command -v ohpm; ohpm install --all"
+          set -eu
+          node -v || true
+          ohpm -v
+          ohpm config set registry https://ohpm.openharmony.cn/ohpm/ || true
+          ohpm config set strict_ssl false || true
+          ohpm install --all
 
       - name: Assemble unsigned release HAP
         run: |
-          docker run --rm -v "$PWD":/work -w /work \
-            ghcr.io/fenzhuanvip/harmonyos-sandbox:latest \
-            /bin/bash -lc "hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon --stacktrace"
+          set -eu
+          hvigorw --version
+          hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon --stacktrace
 
       - name: Collect HAP
         run: |
           set -eu
           mkdir -p dist
           find . -type f -name '*.hap' -path '*/outputs/*' \
-            -not -path './oh_modules/*' -not -path './node_modules/*' -exec cp -v {} dist/ \;
+            -not -path './oh_modules/*' -not -path './node_modules/*' \
+            -not -path './.ohos-tools/*' -exec cp -v {} dist/ \;
           ls -la dist/
           ls dist/*.hap >/dev/null
 
