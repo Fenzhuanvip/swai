@@ -9,7 +9,7 @@
  *   initIecResourceManager → startIecServer → 解包 rawfile 运行时(仅首次) →
  *   为 runtime-manifest.json 中每个命令写 bin/<name> 启动器(writeSoLauncher) → 组装 env。
  */
-import { common } from '@kit.AbilityKit';
+import common from '@ohos.app.ability.common';
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
 import {
