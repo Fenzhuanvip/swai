@@ -6,7 +6,7 @@ on:
       pho_tag:
         description: 'pocket-harness-ohos release tag (工具链来源)'
         required: false
-        default: 'v0.2.2.1'
+        default: 'v0.2.2.2'
         type: string
       sdk_tag:
         description: 'ErBWs/ohos-sdk release tag (HarmonyOS command-line-tools)'
@@ -32,7 +32,7 @@ jobs:
 
       - name: Graft pocket toolchain (sources + prebuilt runtime)
         env:
-          PHO_TAG: ${{ inputs.pho_tag || 'v0.2.2.1' }}
+          PHO_TAG: ${{ inputs.pho_tag || 'v0.2.2.2' }}
         run: bash scripts/graft-pocket-toolchain.sh
 
       - name: Prepare swai runtime deps (libnode.so + dsh-runtime.zip, per README step 1)
@@ -78,7 +78,7 @@ jobs:
         run: |
           set -eu
           hvigorw --version
-          hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon --stacktrace
+          hvigorw assembleHap --mode module -p product=default --no-daemon --stacktrace
 
       - name: Collect HAP
         run: |
