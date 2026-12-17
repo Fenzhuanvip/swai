@@ -1,0 +1,16 @@
+name: Inspect hap size
+on: workflow_dispatch
+permissions:
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/17131899957/zip" -o /tmp/art.zip
+          cd /tmp && unzip -q -o art.zip && mv entry-default-unsigned.hap /tmp/hap.zip
+          echo "CmltcG9ydCB6aXBmaWxlLCBjb2xsZWN0aW9ucywgdXJsbGliLnJlcXVlc3QKeiA9IHppcGZpbGUuWmlwRmlsZSgnL3RtcC9oYXAuemlwJykKaW5mb3MgPSB6LmluZm9saXN0KCkKcHJpbnQoJ09VUlMgc2l6ZScsIHN1bShpLmZpbGVfc2l6ZSBmb3IgaSBpbiBpbmZvcyksICdlbnRyaWVzJywgbGVuKGluZm9zKSkKYWdnID0gY29sbGVjdGlvbnMuQ291bnRlcigpCmZvciBpIGluIGluZm9zOgogICAgcCA9IGkuZmlsZW5hbWUuc3BsaXQoJy8nKQogICAga2V5ID0gJy8nLmpvaW4ocFs6M10pIGlmIHBbMF09PSdyZXNvdXJjZXMnIGVsc2UgKCcvJy5qb2luKHBbOjJdKSBpZiBsZW4ocCk+MSBlbHNlIHBbMF0pCiAgICBhZ2dba2V5XSArPSBpLmZpbGVfc2l6ZQpmb3Igayx2IGluIGFnZy5tb3N0X2NvbW1vbigxNSk6IHByaW50KCcgJywgcm91bmQodi8xZTYsMSksJ01CJywgaykKcHJpbnQoJ2JpZzIwOicpCmZvciBpIGluIHNvcnRlZChpbmZvcyxrZXk9bGFtYmRhIGk6LWkuZmlsZV9zaXplKVs6MjBdOiBwcmludCgnICcsIHJvdW5kKGkuZmlsZV9zaXplLzFlNiwxKSwnTUInLCBpLmZpbGVuYW1lKQpwcmludCgnY291bnQgbGlicy9hcm02NC12OGEnLCBzdW0oMSBmb3IgaSBpbiBpbmZvcyBpZiBpLmZpbGVuYW1lLnN0YXJ0c3dpdGgoJ2xpYnMvYXJtNjQtdjhhLycpIGFuZCBpLmZpbGVuYW1lLmVuZHN3aXRoKCcuc28nKSkpCnByaW50KCdsaWJzIHRvdGFsIE1CJywgcm91bmQoc3VtKGkuZmlsZV9zaXplIGZvciBpIGluIGluZm9zIGlmIGkuZmlsZW5hbWUuc3RhcnRzd2l0aCgnbGlicy8nKSkvMWU2LDEpKQpwcmludCgncmF3ZmlsZSB0b29scyBNQicsIHJvdW5kKHN1bShpLmZpbGVfc2l6ZSBmb3IgaSBpbiBpbmZvcyBpZiAncmF3ZmlsZS90b29scycgaW4gaS5maWxlbmFtZSkvMWU2LDEpKQpwcmludCgncmF3ZmlsZSBvdGhlciBNQicsIHJvdW5kKHN1bShpLmZpbGVfc2l6ZSBmb3IgaSBpbiBpbmZvcyBpZiAncmF3ZmlsZS8nIGluIGkuZmlsZW5hbWUgYW5kICdyYXdmaWxlL3Rvb2xzJyBub3QgaW4gaS5maWxlbmFtZSkvMWU2LDEpKQo=" | base64 -d > /tmp/insp.py
+          python3 /tmp/insp.py
