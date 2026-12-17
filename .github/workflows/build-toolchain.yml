@@ -110,3 +110,15 @@ jobs:
           name: swai-hap
           path: dist/*.hap
           retention-days: 14
+
+      - name: Create DRAFT release (private, owner-only, not public)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          tag="hap-draft-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
+          gh release create "$tag" dist/*.hap --draft \
+            --title "HAP draft ${GITHUB_SHA::7}" \
+            --notes "草稿（仅仓库所有者可见，未发布；未签名 HAP）" \
+            --target "$GITHUB_SHA"
+          echo "draft_release=$tag"
