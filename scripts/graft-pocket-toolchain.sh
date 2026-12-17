@@ -120,4 +120,24 @@ else:
     print('[graft] iec module already registered')
 PY2
 
+# 5) 校验：runtime-manifest.json 里每个命令的 library 都要能在 entry/libs/arm64-v8a 找到；
+#    解包所需的 rawfile 归档/补丁也必须齐。缺任何一个直接失败，不进打包。
+python3 - <<'PYV'
+import json, os, sys
+libs = set(os.listdir('entry/libs/arm64-v8a'))
+m = json.load(open('entry/src/main/resources/rawfile/tools/runtime-manifest.json', encoding='utf-8'))
+need = sorted(set(c['library'] for c in m['commands']))
+missing = [x for x in need if x not in libs]
+print('[graft] manifest libraries:', len(need), 'missing:', missing)
+rf = 'entry/src/main/resources/rawfile'
+must = ['tools/official-engine.tar.gz', 'tools/npm.tar.gz', 'tools/python-stdlib.tar', 'tools/vim-runtime.tar.gz',
+        'harmony/runtime-preload.cjs', 'harmony/fetch-polyfill.cjs', 'harmony/openssl.cnf']
+missing_rf = [x for x in must if not os.path.exists(os.path.join(rf, x))]
+print('[graft] rawfile missing:', missing_rf)
+print('[graft] libnode.so present:', 'libnode.so' in libs, ' libpocket_node.so present:', 'libpocket_node.so' in libs)
+if missing or missing_rf:
+    sys.exit('[graft] placement check FAILED')
+print('[graft] placement check OK')
+PYV
+
 echo "[graft] done"
